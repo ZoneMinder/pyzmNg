@@ -62,6 +62,11 @@ class GatewayClient:
         # gateway to FETCH the frame from ZM instead of uploading pixels.
         # Shape: {"url": <zm image url>, "zm_auth": <token>, "verify_ssl": bool}.
         self.current_frame: dict | None = None
+        # URL mode: error text of the last frame fetch the gateway reported
+        # (e.g. "fetch failed: 404 ..."). The pipeline swallows
+        # GatewayModelError, so the Detector reads this to retry frames that
+        # ZM has not written yet.
+        self.last_frame_error: str | None = None
 
     def _auth_headers(self) -> dict[str, str]:
         if self._token:
@@ -122,6 +127,8 @@ class GatewayClient:
             raise GatewayUnreachable(str(exc)) from exc
         payload = resp.json()
         if payload.get("error"):
+            if frame:
+                self.last_frame_error = payload["error"]
             raise GatewayModelError(payload["error"])
         return [_detection_from_dict(d, name) for d in payload.get("detections", [])]
 

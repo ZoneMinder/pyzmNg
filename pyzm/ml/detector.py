@@ -20,6 +20,7 @@ Usage::
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -585,18 +586,54 @@ class Detector:
         strategy = self._config.frame_strategy
         blank = np.zeros((h, w, 3), dtype=np.uint8)
         results: list[DetectionResult] = []
+        attempts = max(1, int(sc.max_attempts or 1))
+        contig_limit = max(1, int(sc.contig_frames_before_error or 1))
+        contig_missing = 0
         try:
             for fid in self._url_frame_ids(sc):
                 self._gw_client.current_frame = {
                     "url": f"{portal}/index.php?view=image&eid={event_id}&fid={fid}",
                     "zm_auth": auth, "verify_ssl": verify,
                 }
-                try:
-                    r = pipeline.run(blank, zones=zones)
-                except GatewayUnreachable:
-                    raise  # let event-level fallback (ml_fallback_local) handle it
-                except Exception:
-                    logger.exception("URL-mode detection failed for frame %s", fid)
+                r = None
+                missing = False
+                for attempt in range(1, attempts + 1):
+                    self._gw_client.last_frame_error = None
+                    try:
+                        r = pipeline.run(blank, zones=zones)
+                    except GatewayUnreachable:
+                        raise  # let event-level fallback (ml_fallback_local) handle it
+                    except Exception:
+                        logger.exception("URL-mode detection failed for frame %s", fid)
+                        r = None
+                        break
+                    # The gateway could not fetch the frame (typically a 404:
+                    # the event is still being written). Retry it with the same
+                    # max_attempts / sleep_between_attempts budget image mode
+                    # applies to its own downloads (pyzm.zm.media).
+                    missing = _is_frame_fetch_failure(self._gw_client.last_frame_error)
+                    if not missing:
+                        break
+                    if attempt < attempts:
+                        logger.info(
+                            "URL mode: gateway could not fetch frame %s, retrying in %ss (attempt %d/%d)",
+                            fid, sc.sleep_between_attempts, attempt + 1, attempts,
+                        )
+                        time.sleep(sc.sleep_between_attempts)
+                if missing:
+                    contig_missing += 1
+                    logger.info(
+                        "URL mode: frame %s not fetched after %d attempt(s), skipping (%d consecutive)",
+                        fid, attempts, contig_missing,
+                    )
+                    if contig_missing >= contig_limit:
+                        logger.warning(
+                            "URL mode: %d consecutive frames not fetched; stopping", contig_missing
+                        )
+                        break
+                    continue
+                contig_missing = 0
+                if r is None:
                     continue
                 r.frame_id = fid
                 results.append(r)
@@ -835,6 +872,11 @@ class Detector:
         finally:
             for backend in locked_backends:
                 backend.release_lock()
+
+
+def _is_frame_fetch_failure(error: str | None) -> bool:
+    """True when the gateway reported that it could not fetch the frame from ZM."""
+    return bool(error) and error.startswith("fetch failed")
 
 
 def _is_better(
