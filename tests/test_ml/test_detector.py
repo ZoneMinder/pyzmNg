@@ -1776,6 +1776,108 @@ class TestRemoteInference:
         assert any("Gateway cannot run" in r.message for r in caplog.records)  # clear warning
         assert not any(r.levelname == "ERROR" for r in caplog.records)         # not a traceback
 
+    @staticmethod
+    def _url_mode_detector_and_zm():
+        from pyzm.ml.detector import Detector
+        from pyzm.models.config import DetectorConfig
+
+        cfg = DetectorConfig.from_dict({
+            "general": {"model_sequence": "object", "same_model_sequence_strategy": "first"},
+            "object": {"general": {}, "sequence": [{"name": "o", "object_framework": "opencv"}]},
+        })
+        det = Detector(config=cfg, gateway="http://gpu:5000", gateway_mode="url")
+        zm = MagicMock()
+        zm.api.portal_url = "http://zm"
+        zm.api.auth.get_auth_string.return_value = "token=x"
+        zm.api.config.verify_ssl = True
+        zm.event.return_value = MagicMock(monitor_id=5)
+        zm.monitor.return_value = MagicMock(height=100, width=200)
+        return det, zm
+
+    @staticmethod
+    def _gateway_post(missing: dict[str, int], requested: list[str]):
+        """Fake /infer: a frame in *missing* answers 404 that many times first.
+
+        The gateway reports a ZM 404 as an ``error`` field, as pyzm.serve does.
+        """
+        def post(url, data=None, files=None, headers=None, timeout=None):
+            fid = data["url"].rsplit("fid=", 1)[1]
+            requested.append(fid)
+            resp = MagicMock()
+            resp.raise_for_status = MagicMock()
+            if missing.get(fid, 0) > 0:
+                missing[fid] -= 1
+                resp.json.return_value = {
+                    "detections": [],
+                    "error": "fetch failed: 404 Client Error: Not Found for url: "
+                             f"http://zm/index.php?view=image&eid=42&fid={fid}&token=***",
+                }
+            else:
+                resp.json.return_value = {"detections": [], "error": None}
+            return resp
+        return post
+
+    def test_url_mode_retries_frame_not_yet_written(self):
+        """A live event's frame that 404s is retried up to max_attempts."""
+        from pyzm.models.config import StreamConfig
+
+        det, zm = self._url_mode_detector_and_zm()
+        requested: list[str] = []
+        post = self._gateway_post({"50": 2}, requested)
+        sc = StreamConfig(frame_set=["50", "75"], max_attempts=3, sleep_between_attempts=0)
+        with patch("requests.post", side_effect=post):
+            det.detect_event(zm, 42, stream_config=sc)
+
+        assert requested == ["50", "50", "50", "75"]
+
+    def test_url_mode_stops_after_contig_missing_frames(self):
+        """contig_frames_before_error consecutive missing frames end the event."""
+        from pyzm.models.config import StreamConfig
+
+        det, zm = self._url_mode_detector_and_zm()
+        requested: list[str] = []
+        fids = ["50", "75", "100", "125", "150"]
+        post = self._gateway_post({f: 99 for f in fids}, requested)
+        sc = StreamConfig(frame_set=fids, max_attempts=1, contig_frames_before_error=2)
+        with patch("requests.post", side_effect=post):
+            det.detect_event(zm, 42, stream_config=sc)
+
+        assert requested == ["50", "75"]
+
+    def test_url_mode_retry_survives_later_model_error(self):
+        """A later model's non-fetch error must not hide an earlier 404."""
+        from pyzm.ml.detector import Detector
+        from pyzm.models.config import DetectorConfig, StreamConfig
+
+        det, zm = self._url_mode_detector_and_zm()
+        det = Detector(
+            config=DetectorConfig.from_dict({
+                "general": {"model_sequence": "object", "same_model_sequence_strategy": "first"},
+                "object": {"general": {}, "sequence": [
+                    {"name": "o1", "object_framework": "opencv"},
+                    {"name": "o2", "object_framework": "opencv"},
+                ]},
+            }),
+            gateway="http://gpu:5000", gateway_mode="url",
+        )
+        requested: list[str] = []
+        fetch_post = self._gateway_post({"50": 1}, requested)
+
+        def post(url, data=None, files=None, headers=None, timeout=None):
+            if data["name"] == "o2":  # gateway has no model named o2
+                resp = MagicMock()
+                resp.json.return_value = {
+                    "detections": [], "error": "no model loaded for type=object name='o2'",
+                }
+                return resp
+            return fetch_post(url, data=data)
+
+        sc = StreamConfig(frame_set=["50"], max_attempts=2, sleep_between_attempts=0)
+        with patch("requests.post", side_effect=post):
+            det.detect_event(zm, 42, stream_config=sc)
+
+        assert requested == ["50", "50"]
+
 
 # ===================================================================
 # TestMultiFrameErrorHandling -- which per-frame errors are swallowed
