@@ -836,6 +836,8 @@ it fetches the one URL it was given.
 Existing installations that do not explicitly set ``frame_set: []`` are
 unaffected.
 
+.. _serve-url-retry:
+
 .. note::
 
    ``max_attempts``, ``sleep_between_attempts`` and
@@ -848,6 +850,13 @@ unaffected.
    frames for the event. This matters for live events: ``zm_detect`` usually
    runs while the event is still being recorded, and ZoneMinder answers 404 for
    frames it has not written yet.
+
+   Each failed fetch logs ``Gateway could not fetch the frame for <model>:
+   fetch failed: ...`` with the frame URL (credentials masked). A 404 on a live
+   event is expected and retried. A 401 or 403 means the gateway cannot
+   authenticate to ZoneMinder, and a connection error means it cannot reach the
+   portal URL the client sent. A model the gateway has not loaded logs
+   ``Gateway cannot run <model>`` and is not retried.
 
 **Short-circuit** -- ``stop_on_match`` (default ``True``) stops the client
 requesting further frames once one frame produces a match. Filtering is always
