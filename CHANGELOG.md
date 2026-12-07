@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 
 
+## [2.5.10] - 2026-12-07
+
+### Bug Fixes
+
+- keep only fetch errors for URL-mode retry, name them in the warning ([a3a2fa4](https://github.com/ZoneMinder/pyzmNg/commit/a3a2fa4fc206e832734db3793a7e9a2377470095))
+- retry frames the gateway cannot fetch in URL mode ([8d1f9a5](https://github.com/ZoneMinder/pyzmNg/commit/8d1f9a58097a234e3cb14fe361670f715890007b))
+
+### Documentation
+
+- explain the URL-mode fetch-failure log lines ([c1c4440](https://github.com/ZoneMinder/pyzmNg/commit/c1c44406591a6ac27a3a8a70b72eb1a5ab738ca3))
+
+### Miscellaneous
+
+- bump version to v2.5.10 ([4fb61ef](https://github.com/ZoneMinder/pyzmNg/commit/4fb61efc55d307ceffb273c6fbce8f2b8cad37f5))
+
 ## [2.5.9] - 2026-11-19
 
 ### Bug Fixes
@@ -16,6 +31,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
+- update CHANGELOG for v2.5.9 ([8c4b174](https://github.com/ZoneMinder/pyzmNg/commit/8c4b1741a9f624cf6bed9301c769f95ab8262e8c))
 - document max_size as a per-model downscale ([c72c804](https://github.com/ZoneMinder/pyzmNg/commit/c72c80491eedd8b8cdccdfea5c08e4398afc8b57))
 
 ### Miscellaneous
