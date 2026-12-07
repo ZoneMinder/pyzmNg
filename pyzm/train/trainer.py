@@ -138,6 +138,18 @@ class TrainResult:
         )
 
 
+def _loss_values(loss_items: Any) -> list[float]:
+    """Training losses from Ultralytics' ``trainer.loss_items``, in order.
+
+    Ultralytics 8.3 through 8.4.0 hand a 1-D tensor of losses; later 8.4
+    releases hand a dict keyed by loss name (``box_loss``, ``cls_loss``, ...).
+    """
+    if loss_items is None:
+        return []
+    values = loss_items.values() if isinstance(loss_items, dict) else loss_items
+    return [float(v) for v in values]
+
+
 def adaptive_finetune_params(
     n_images: int, *, mode: str = "new_class",
 ) -> dict[str, object]:
@@ -430,8 +442,9 @@ class YOLOTrainer:
 
             progress.epoch = trainer.epoch + 1
             metrics = trainer.metrics or {}
-            progress.box_loss = float(trainer.loss_items[0]) if trainer.loss_items is not None else 0.0
-            progress.cls_loss = float(trainer.loss_items[1]) if trainer.loss_items is not None and len(trainer.loss_items) > 1 else 0.0
+            losses = _loss_values(trainer.loss_items)
+            progress.box_loss = losses[0] if losses else 0.0
+            progress.cls_loss = losses[1] if len(losses) > 1 else 0.0
             progress.mAP50 = float(metrics.get("metrics/mAP50(B)", 0.0))
             progress.mAP50_95 = float(metrics.get("metrics/mAP50-95(B)", 0.0))
             progress.message = (
