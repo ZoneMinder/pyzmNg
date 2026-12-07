@@ -902,8 +902,19 @@ class TestGatewayCannotRunWarning:
         error = f"fetch failed: 404 Client Error: Not Found for url: {self.FRAME_URL}"
         warnings = self._warnings(mock_create, error, caplog)
         assert len(warnings) == 1
-        assert warnings[0].startswith("Gateway cannot run YOLOv11 ONNX: fetch failed: 404")
+        assert warnings[0].startswith(
+            "Gateway could not fetch the frame for YOLOv11 ONNX: fetch failed: 404")
+        assert "Load that model" not in warnings[0]  # a 404 is not a missing model
         assert self.FRAME_URL in warnings[0]
+
+    @patch("pyzm.ml.pipeline._create_backend")
+    def test_missing_model_warning_says_load_it(self, mock_create, caplog):
+        error = "no model loaded for type=object name='YOLOv11 ONNX'"
+        warnings = self._warnings(mock_create, error, caplog)
+        assert warnings == [
+            f"Gateway cannot run YOLOv11 ONNX: {error}. Load that model on the "
+            "gateway (pyzm.serve --config), or run it locally."
+        ]
 
     @pytest.mark.parametrize("secret_query, secrets", [
         ("token=TOK123", ["TOK123"]),

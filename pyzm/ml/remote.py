@@ -43,6 +43,15 @@ class GatewayModelError(RuntimeError):
     """
 
 
+def is_frame_fetch_failure(error: object) -> bool:
+    """True when the gateway reported that it could not fetch the frame from ZM.
+
+    pyzm.serve prefixes these errors with ``fetch failed``
+    (tests/test_serve/test_app.py pins the text).
+    """
+    return str(error or "").startswith("fetch failed")
+
+
 class GatewayClient:
     """Talks to a remote pyzm.serve gateway: auth + single-model inference."""
 
@@ -63,7 +72,8 @@ class GatewayClient:
         # Shape: {"url": <zm image url>, "zm_auth": <token>, "verify_ssl": bool}.
         self.current_frame: dict | None = None
         # URL mode: error text of the last frame fetch the gateway reported
-        # (e.g. "fetch failed: 404 ..."). The pipeline swallows
+        # (e.g. "fetch failed: 404 ..."). Only fetch failures are kept, so a
+        # later model's unrelated error cannot hide one. The pipeline swallows
         # GatewayModelError, so the Detector reads this to retry frames that
         # ZM has not written yet.
         self.last_frame_error: str | None = None
@@ -127,7 +137,7 @@ class GatewayClient:
             raise GatewayUnreachable(str(exc)) from exc
         payload = resp.json()
         if payload.get("error"):
-            if frame:
+            if frame and is_frame_fetch_failure(payload["error"]):
                 self.last_frame_error = payload["error"]
             raise GatewayModelError(payload["error"])
         return [_detection_from_dict(d, name) for d in payload.get("detections", [])]

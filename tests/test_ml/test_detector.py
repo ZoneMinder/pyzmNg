@@ -1844,6 +1844,40 @@ class TestRemoteInference:
 
         assert requested == ["50", "75"]
 
+    def test_url_mode_retry_survives_later_model_error(self):
+        """A later model's non-fetch error must not hide an earlier 404."""
+        from pyzm.ml.detector import Detector
+        from pyzm.models.config import DetectorConfig, StreamConfig
+
+        det, zm = self._url_mode_detector_and_zm()
+        det = Detector(
+            config=DetectorConfig.from_dict({
+                "general": {"model_sequence": "object", "same_model_sequence_strategy": "first"},
+                "object": {"general": {}, "sequence": [
+                    {"name": "o1", "object_framework": "opencv"},
+                    {"name": "o2", "object_framework": "opencv"},
+                ]},
+            }),
+            gateway="http://gpu:5000", gateway_mode="url",
+        )
+        requested: list[str] = []
+        fetch_post = self._gateway_post({"50": 1}, requested)
+
+        def post(url, data=None, files=None, headers=None, timeout=None):
+            if data["name"] == "o2":  # gateway has no model named o2
+                resp = MagicMock()
+                resp.json.return_value = {
+                    "detections": [], "error": "no model loaded for type=object name='o2'",
+                }
+                return resp
+            return fetch_post(url, data=data)
+
+        sc = StreamConfig(frame_set=["50"], max_attempts=2, sleep_between_attempts=0)
+        with patch("requests.post", side_effect=post):
+            det.detect_event(zm, 42, stream_config=sc)
+
+        assert requested == ["50", "50"]
+
 
 # ===================================================================
 # TestMultiFrameErrorHandling -- which per-frame errors are swallowed

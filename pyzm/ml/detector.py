@@ -611,7 +611,7 @@ class Detector:
                     # the event is still being written). Retry it with the same
                     # max_attempts / sleep_between_attempts budget image mode
                     # applies to its own downloads (pyzm.zm.media).
-                    missing = _is_frame_fetch_failure(self._gw_client.last_frame_error)
+                    missing = self._gw_client.last_frame_error is not None
                     if not missing:
                         break
                     if attempt < attempts:
@@ -872,11 +872,6 @@ class Detector:
         finally:
             for backend in locked_backends:
                 backend.release_lock()
-
-
-def _is_frame_fetch_failure(error: str | None) -> bool:
-    """True when the gateway reported that it could not fetch the frame from ZM."""
-    return bool(error) and error.startswith("fetch failed")
 
 
 def _is_better(

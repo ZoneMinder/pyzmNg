@@ -385,10 +385,20 @@ class ModelPipeline:
             except Exception as exc:
                 # A gateway transport failure must bubble up so the caller can
                 # fall back to local detection (ml_fallback_local).
-                from pyzm.ml.remote import GatewayModelError, GatewayUnreachable
+                from pyzm.ml.remote import (
+                    GatewayModelError, GatewayUnreachable, is_frame_fetch_failure,
+                )
                 from pyzm.zm.auth import redact_secrets
                 if isinstance(exc, GatewayUnreachable):
                     raise
+                if isinstance(exc, GatewayModelError) and is_frame_fetch_failure(exc):
+                    # URL mode: the model is fine, ZM did not serve the frame
+                    # (usually a live event not written that far yet).
+                    logger.warning(
+                        "Gateway could not fetch the frame for %s: %s",
+                        backend.name, redact_secrets(exc),
+                    )
+                    continue
                 if isinstance(exc, GatewayModelError):
                     # The gateway ran but can't serve this model (usually it has
                     # no model of that type loaded). One clear line, then skip.
