@@ -365,6 +365,55 @@ class TestYOLOTrainer:
 
 
 # ---------------------------------------------------------------------------
+# Per-epoch progress: loss_items across Ultralytics versions
+# ---------------------------------------------------------------------------
+
+class TestEpochEndLossItems:
+    """The epoch-end callback reads box/cls loss from ``trainer.loss_items``.
+
+    Ultralytics 8.3 through 8.4.103 hand a tensor of losses; 8.4.104 and
+    later hand a dict keyed by loss name.  Both must report progress
+    instead of crashing the run at the end of the first epoch.
+    """
+
+    @staticmethod
+    def _run_one_epoch(tmp_path: Path, loss_items):
+        trainer = YOLOTrainer("yolo26s", tmp_path, device="cpu")
+        callbacks: dict[str, object] = {}
+        model = MagicMock()
+        model.add_callback.side_effect = lambda name, fn: callbacks.__setitem__(name, fn)
+
+        def _fake_train(**kwargs):
+            fake = MagicMock(epoch=0, metrics={}, loss_items=loss_items)
+            callbacks["on_train_epoch_end"](fake)
+
+        model.train.side_effect = _fake_train
+        trainer._model = model
+        seen = []
+        with patch.object(YOLOTrainer, "_load_model"):
+            trainer.train(tmp_path / "dataset.yaml", epochs=1, progress_callback=seen.append)
+        return seen[0]
+
+    def test_dict_loss_items(self, tmp_path: Path):
+        """Ultralytics 8.4.104+: loss_items is a dict keyed by loss name."""
+        p = self._run_one_epoch(tmp_path, {"box_loss": 1.24, "cls_loss": 0.89, "l1_loss": 0.006})
+        assert p.box_loss == pytest.approx(1.24)
+        assert p.cls_loss == pytest.approx(0.89)
+
+    def test_tensor_loss_items(self, tmp_path: Path):
+        """Ultralytics 8.3 to 8.4.103: loss_items is a 1-D tensor of losses."""
+        np = pytest.importorskip("numpy")
+        p = self._run_one_epoch(tmp_path, np.array([1.24, 0.89, 1.1], dtype=np.float32))
+        assert p.box_loss == pytest.approx(1.24)
+        assert p.cls_loss == pytest.approx(0.89)
+
+    def test_no_loss_items(self, tmp_path: Path):
+        p = self._run_one_epoch(tmp_path, None)
+        assert p.box_loss == 0.0
+        assert p.cls_loss == 0.0
+
+
+# ---------------------------------------------------------------------------
 # _read_best_epoch
 # ---------------------------------------------------------------------------
 
