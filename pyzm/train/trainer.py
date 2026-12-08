@@ -94,15 +94,13 @@ class TrainResult:
                 reader = csv.DictReader(f)
                 reader.fieldnames = [n.strip() for n in (reader.fieldnames or [])]
                 total_epochs = 0
-                best_epoch = 0
-                best_map50 = -1.0
                 final_map50 = 0.0
                 final_map50_95 = 0.0
                 for row in reader:
                     epoch_str = row.get("epoch", "").strip()
                     if not epoch_str:
                         continue
-                    total_epochs = int(epoch_str) + 1  # 0-based -> 1-based
+                    total_epochs = int(float(epoch_str))
 
                     map50_val = 0.0
                     map50_95_val = 0.0
@@ -114,9 +112,6 @@ class TrainResult:
 
                     final_map50 = map50_val
                     final_map50_95 = map50_95_val
-                    if map50_val > best_map50:
-                        best_map50 = map50_val
-                        best_epoch = total_epochs
         except Exception:
             logger.debug("Could not parse results.csv for from_disk", exc_info=True)
             return None
@@ -130,7 +125,7 @@ class TrainResult:
         return cls(
             best_model=best_pt,
             last_model=last_pt if last_pt.exists() else None,
-            best_epoch=best_epoch,
+            best_epoch=YOLOTrainer._read_best_epoch(train_dir),
             final_mAP50=final_map50,
             final_mAP50_95=final_map50_95,
             total_epochs=total_epochs,
@@ -579,9 +574,12 @@ class YOLOTrainer:
 
     @staticmethod
     def _read_best_epoch(train_dir: Path) -> int:
-        """Read results.csv and return the 1-based epoch with highest mAP50.
+        """Read results.csv and return the epoch that Ultralytics saved as best.pt.
 
-        Returns 0 if the file can't be read.
+        Ultralytics (8.3 and later) numbers the ``epoch`` column from 1 and
+        keeps the epoch with the highest fitness as best.pt. Fitness is
+        mAP50-95 from 8.4 on (8.3 adds 0.1 x mAP50), and a tie keeps the
+        earlier epoch. Returns 0 if the file can't be read.
         """
         import csv
 
@@ -593,21 +591,20 @@ class YOLOTrainer:
                 reader = csv.DictReader(f)
                 reader.fieldnames = [name.strip() for name in (reader.fieldnames or [])]
                 best_epoch = 0
-                best_map50 = -1.0
+                best_map = -1.0
                 for row in reader:
                     epoch_str = row.get("epoch", "").strip()
-                    map50_str = ""
+                    map_str = ""
                     for key in row:
-                        if "mAP50(B)" in key and "mAP50-95" not in key:
-                            map50_str = row[key].strip()
+                        if "mAP50-95(B)" in key:
+                            map_str = row[key].strip()
                             break
-                    if not epoch_str or not map50_str:
+                    if not epoch_str or not map_str:
                         continue
-                    epoch_val = int(epoch_str) + 1  # CSV is 0-based, we display 1-based
-                    map50_val = float(map50_str)
-                    if map50_val > best_map50:
-                        best_map50 = map50_val
-                        best_epoch = epoch_val
+                    map_val = float(map_str)
+                    if map_val > best_map:
+                        best_map = map_val
+                        best_epoch = int(float(epoch_str))
                 return best_epoch
         except Exception:
             logger.debug("Could not parse results.csv for best epoch", exc_info=True)
