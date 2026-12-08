@@ -371,8 +371,8 @@ class TestYOLOTrainer:
 class TestEpochEndLossItems:
     """The epoch-end callback reads box/cls loss from ``trainer.loss_items``.
 
-    Ultralytics 8.3 through 8.4.0 hand a tensor of losses; later 8.4
-    releases hand a dict keyed by loss name.  Both must report progress
+    Ultralytics 8.3 through 8.4.103 hand a tensor of losses; 8.4.104 and
+    later hand a dict keyed by loss name.  Both must report progress
     instead of crashing the run at the end of the first epoch.
     """
 
@@ -395,13 +395,13 @@ class TestEpochEndLossItems:
         return seen[0]
 
     def test_dict_loss_items(self, tmp_path: Path):
-        """Ultralytics 8.4.x: loss_items is a dict keyed by loss name."""
+        """Ultralytics 8.4.104+: loss_items is a dict keyed by loss name."""
         p = self._run_one_epoch(tmp_path, {"box_loss": 1.24, "cls_loss": 0.89, "l1_loss": 0.006})
         assert p.box_loss == pytest.approx(1.24)
         assert p.cls_loss == pytest.approx(0.89)
 
     def test_tensor_loss_items(self, tmp_path: Path):
-        """Ultralytics 8.3 to 8.4.0: loss_items is a 1-D tensor of losses."""
+        """Ultralytics 8.3 to 8.4.103: loss_items is a 1-D tensor of losses."""
         np = pytest.importorskip("numpy")
         p = self._run_one_epoch(tmp_path, np.array([1.24, 0.89, 1.1], dtype=np.float32))
         assert p.box_loss == pytest.approx(1.24)

@@ -141,8 +141,8 @@ class TrainResult:
 def _loss_values(loss_items: Any) -> list[float]:
     """Training losses from Ultralytics' ``trainer.loss_items``, in order.
 
-    Ultralytics 8.3 through 8.4.0 hand a 1-D tensor of losses; later 8.4
-    releases hand a dict keyed by loss name (``box_loss``, ``cls_loss``, ...).
+    Ultralytics 8.3 through 8.4.103 hand a 1-D tensor of losses; 8.4.104 and
+    later hand a dict keyed by loss name (``box_loss``, ``cls_loss``, ...).
     """
     if loss_items is None:
         return []
