@@ -417,35 +417,64 @@ class TestEpochEndLossItems:
 # _read_best_epoch
 # ---------------------------------------------------------------------------
 
+# Header and values as Ultralytics 8.4 writes results.csv: epochs numbered from
+# 1, best.pt chosen by mAP50-95. Epoch 1 has the best mAP50, epoch 3 the best
+# mAP50-95, so the two criteria give different answers.
+_RESULTS_CSV = (
+    "epoch,time,train/box_loss,train/cls_loss,metrics/precision(B),metrics/recall(B),"
+    "metrics/mAP50(B),metrics/mAP50-95(B)\n"
+    "1,60.1,1.50,2.00,0.90,0.88,0.960,0.500\n"
+    "2,120.3,1.20,1.50,0.90,0.85,0.950,0.600\n"
+    "3,180.2,1.00,1.20,0.88,0.86,0.940,0.700\n"
+)
+
+
 class TestReadBestEpoch:
     def test_no_csv_returns_zero(self, tmp_path: Path):
         assert YOLOTrainer._read_best_epoch(tmp_path) == 0
 
-    def test_parses_best_epoch(self, tmp_path: Path):
-        csv_content = (
-            "                  epoch,      train/box_loss,      train/cls_loss,       metrics/mAP50(B),  metrics/mAP50-95(B)\n"
-            "                      0,             1.5000,             2.0000,              0.100,              0.050\n"
-            "                      1,             1.2000,             1.5000,              0.800,              0.400\n"
-            "                      2,             1.0000,             1.2000,              0.600,              0.350\n"
-        )
-        (tmp_path / "results.csv").write_text(csv_content)
-        # Epoch 1 (0-based) has highest mAP50 (0.800), so best_epoch = 2 (1-based)
-        assert YOLOTrainer._read_best_epoch(tmp_path) == 2
+    def test_picks_epoch_ultralytics_saved_as_best(self, tmp_path: Path):
+        (tmp_path / "results.csv").write_text(_RESULTS_CSV)
+        assert YOLOTrainer._read_best_epoch(tmp_path) == 3
 
     def test_malformed_csv_returns_zero(self, tmp_path: Path):
         (tmp_path / "results.csv").write_text("not,a,valid,csv\nfoo,bar,baz,qux\n")
         assert YOLOTrainer._read_best_epoch(tmp_path) == 0
 
-    def test_parses_csv_without_leading_spaces(self, tmp_path: Path):
-        """CSV with clean (no leading spaces) column names should also work."""
+    def test_parses_padded_column_names(self, tmp_path: Path):
+        """Ultralytics 8.3 pads the CSV columns with spaces."""
         csv_content = (
-            "epoch,train/box_loss,train/cls_loss,metrics/mAP50(B),metrics/mAP50-95(B)\n"
-            "0,1.5000,2.0000,0.100,0.050\n"
-            "1,1.2000,1.5000,0.900,0.500\n"
-            "2,1.0000,1.2000,0.600,0.350\n"
+            "                  epoch,      train/box_loss,       metrics/mAP50(B),  metrics/mAP50-95(B)\n"
+            "                      1,             1.5000,              0.100,              0.050\n"
+            "                      2,             1.2000,              0.800,              0.400\n"
+            "                      3,             1.0000,              0.600,              0.350\n"
         )
         (tmp_path / "results.csv").write_text(csv_content)
         assert YOLOTrainer._read_best_epoch(tmp_path) == 2
+
+    def test_tie_keeps_earlier_epoch(self, tmp_path: Path):
+        csv_content = (
+            "epoch,metrics/mAP50(B),metrics/mAP50-95(B)\n"
+            "1,0.90,0.700\n"
+            "2,0.95,0.700\n"
+        )
+        (tmp_path / "results.csv").write_text(csv_content)
+        assert YOLOTrainer._read_best_epoch(tmp_path) == 1
+
+
+class TestTrainResultFromDisk:
+    def test_epochs_and_best_epoch_from_results_csv(self, tmp_path: Path):
+        train_dir = tmp_path / "runs" / "train"
+        (train_dir / "weights").mkdir(parents=True)
+        (train_dir / "weights" / "best.pt").write_bytes(b"0" * 1024)
+        (train_dir / "results.csv").write_text(_RESULTS_CSV)
+
+        result = TrainResult.from_disk(tmp_path)
+
+        assert result.total_epochs == 3
+        assert result.best_epoch == 3
+        assert result.final_mAP50 == pytest.approx(0.94)
+        assert result.final_mAP50_95 == pytest.approx(0.70)
 
 
 # ---------------------------------------------------------------------------
