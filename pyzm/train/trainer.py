@@ -578,8 +578,9 @@ class YOLOTrainer:
 
         Ultralytics (8.3 and later) numbers the ``epoch`` column from 1 and
         keeps the epoch with the highest fitness as best.pt. Fitness is
-        mAP50-95 from 8.4 on (8.3 adds 0.1 x mAP50), and a tie keeps the
-        earlier epoch. Returns 0 if the file can't be read.
+        mAP50-95 from 8.4 on (8.3 adds 0.1 x mAP50). On a tie Ultralytics
+        writes best.pt again, so the later epoch wins. Returns 0 if the file
+        can't be read.
         """
         import csv
 
@@ -602,7 +603,7 @@ class YOLOTrainer:
                     if not epoch_str or not map_str:
                         continue
                     map_val = float(map_str)
-                    if map_val > best_map:
+                    if map_val >= best_map:
                         best_map = map_val
                         best_epoch = int(float(epoch_str))
                 return best_epoch

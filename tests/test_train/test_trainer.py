@@ -452,14 +452,15 @@ class TestReadBestEpoch:
         (tmp_path / "results.csv").write_text(csv_content)
         assert YOLOTrainer._read_best_epoch(tmp_path) == 2
 
-    def test_tie_keeps_earlier_epoch(self, tmp_path: Path):
+    def test_tie_keeps_later_epoch(self, tmp_path: Path):
+        """Ultralytics rewrites best.pt when fitness equals the best so far."""
         csv_content = (
             "epoch,metrics/mAP50(B),metrics/mAP50-95(B)\n"
             "1,0.90,0.700\n"
             "2,0.95,0.700\n"
         )
         (tmp_path / "results.csv").write_text(csv_content)
-        assert YOLOTrainer._read_best_epoch(tmp_path) == 1
+        assert YOLOTrainer._read_best_epoch(tmp_path) == 2
 
 
 class TestTrainResultFromDisk:
