@@ -611,6 +611,28 @@ class YOLOTrainer:
             logger.debug("Could not parse results.csv for best epoch", exc_info=True)
             return 0
 
+    @staticmethod
+    def _early_stop_epochs(train_dir: Path, best_epoch: int, total_epochs: int) -> int:
+        """Return the requested epoch count if Ultralytics stopped the run early.
+
+        Ultralytics stops once fitness hasn't improved for ``patience``
+        epochs. ``epochs`` and ``patience`` come from the run's args.yaml.
+        Returns 0 for a full run, a user stop before patience ran out, or
+        when args.yaml can't be read.
+        """
+        import yaml
+
+        try:
+            args = yaml.safe_load((train_dir / "args.yaml").read_text()) or {}
+            requested = int(args.get("epochs") or 0)
+            patience = int(args.get("patience") or 0)
+        except Exception:
+            logger.debug("Could not read args.yaml for early stop", exc_info=True)
+            return 0
+        if patience and total_epochs < requested and total_epochs - best_epoch >= patience:
+            return requested
+        return 0
+
     # ------------------------------------------------------------------
     # Evaluation
     # ------------------------------------------------------------------

@@ -419,14 +419,13 @@ def _phase_train(ds: YOLODataset, store: VerificationStore, args: argparse.Names
         onnx_path = shared.get("onnx_path")
         onnx_error = shared.get("onnx_error")
         mAP_pct = result.final_mAP50 * 100
-        early_stop = (
-            result.best_epoch > 0
-            and result.best_epoch < result.total_epochs
+        requested = YOLOTrainer._early_stop_epochs(
+            Path(pdir) / "runs" / "train", result.best_epoch, result.total_epochs,
         )
         early_note = (
-            f" Training stopped early at epoch {result.best_epoch}/{result.total_epochs} "
-            f"(no further improvement detected)."
-            if early_stop else ""
+            f" Training stopped early at epoch {result.total_epochs}/{requested} "
+            f"(no improvement after epoch {result.best_epoch})."
+            if requested else ""
         )
         st.success(
             f":material/check_circle: **Training complete!** "

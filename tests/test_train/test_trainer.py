@@ -463,6 +463,28 @@ class TestReadBestEpoch:
         assert YOLOTrainer._read_best_epoch(tmp_path) == 2
 
 
+class TestEarlyStopEpochs:
+    """Ultralytics stops early once fitness hasn't improved for `patience` epochs."""
+
+    def _write_args(self, train_dir: Path) -> None:
+        (train_dir / "args.yaml").write_text("epochs: 50\npatience: 10\n")
+
+    def test_patience_stop_returns_requested_epochs(self, tmp_path: Path):
+        self._write_args(tmp_path)
+        assert YOLOTrainer._early_stop_epochs(tmp_path, best_epoch=20, total_epochs=30) == 50
+
+    def test_full_run_is_not_early(self, tmp_path: Path):
+        self._write_args(tmp_path)
+        assert YOLOTrainer._early_stop_epochs(tmp_path, best_epoch=20, total_epochs=50) == 0
+
+    def test_user_stop_before_patience_is_not_early(self, tmp_path: Path):
+        self._write_args(tmp_path)
+        assert YOLOTrainer._early_stop_epochs(tmp_path, best_epoch=20, total_epochs=25) == 0
+
+    def test_missing_args_yaml_is_not_early(self, tmp_path: Path):
+        assert YOLOTrainer._early_stop_epochs(tmp_path, best_epoch=20, total_epochs=30) == 0
+
+
 class TestTrainResultFromDisk:
     def test_epochs_and_best_epoch_from_results_csv(self, tmp_path: Path):
         train_dir = tmp_path / "runs" / "train"
