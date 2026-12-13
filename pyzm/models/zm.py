@@ -85,13 +85,24 @@ class PTZCapabilities:
         )
 
 
+# ZoneMinder zone types whose area is cut out of every other zone during
+# zone filtering, so a detection fully inside one is dropped.
+HOLE_ZONE_TYPES = frozenset({"Inactive", "Privacy"})
+
+
 @dataclass
 class Zone:
-    """A detection zone polygon belonging to a monitor."""
+    """A detection zone polygon belonging to a monitor.
+
+    ``type`` is the ZoneMinder zone type (``Active``, ``Inactive``,
+    ``Privacy``, ...).  Zones of a type in :data:`HOLE_ZONE_TYPES` keep no
+    detections; their area is removed from the other zones instead.
+    """
     name: str
     points: list[tuple[float, float]]
     pattern: str | None = None
     ignore_pattern: str | None = None
+    type: str = ""
 
     _raw: dict = field(default_factory=dict, repr=False, compare=False)
 
@@ -105,6 +116,7 @@ class Zone:
             "value": self.points,
             "pattern": self.pattern,
             "ignore_pattern": self.ignore_pattern,
+            "type": self.type,
         }
 
 

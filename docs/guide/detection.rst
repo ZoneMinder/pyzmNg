@@ -771,6 +771,29 @@ depends on ``zone_match_strategy`` — see
 When using ZoneMinder events, use ``zm.monitor(monitor_id).get_zones()`` to
 fetch zones configured in the ZM web UI.
 
+Inactive and Privacy zones
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A zone's ``type`` holds the ZoneMinder zone type, and ``get_zones()`` fills it
+in. A zone of type ``Inactive`` or ``Privacy`` keeps no detections. Its area
+is cut out of every other zone instead, so a detection whose box lies fully
+inside it is dropped. Say a tree keeps getting detected as a person: draw one
+Active zone over the yard and an Inactive zone over the tree, and the tree
+stops matching. That's the same result as carving a notch around the tree in
+the Active zone by hand.
+
+.. code-block:: python
+
+   zones = [
+       Zone(name="yard", points=[(0, 0), (1000, 0), (1000, 1000), (0, 1000)], type="Active"),
+       Zone(name="tree", points=[(400, 100), (600, 100), (600, 500), (400, 500)], type="Inactive"),
+   ]
+
+A box that starts on the tree and reaches into the yard still touches the
+yard zone, so it is kept. If the only zones are Inactive or Privacy ones, the
+rest of the image keeps detections. This works the same under every
+``zone_match_strategy``.
+
 
 .. _resolving-overlapping-zones:
 

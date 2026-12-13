@@ -58,6 +58,10 @@ it manages backends, model sequencing, and result filtering.
     :members:
     :undoc-members:
 
+.. automodule:: pyzm.ml.zone_filter
+    :members:
+    :undoc-members:
+
 Configuration Models
 ---------------------
 

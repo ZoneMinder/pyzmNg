@@ -335,6 +335,7 @@ class ZMClient:
             zones.append(Zone(
                 name=zd.get("Name", ""),
                 points=points,
+                type=zd.get("Type", ""),
                 _raw=z,
             ))
         return zones
