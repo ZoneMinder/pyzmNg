@@ -3,6 +3,31 @@
 All notable changes to this project will be documented in this file.
 
 
+## [2.5.11] - 2026-12-13
+
+### Bug Fixes
+
+- show the early-stop note only when Ultralytics stopped early ([bfb0f7e](https://github.com/ZoneMinder/pyzmNg/commit/bfb0f7eb08682ea8a52fd5dae3514f2224c3f917))
+- on a fitness tie, report the later epoch as best ([b5b0af0](https://github.com/ZoneMinder/pyzmNg/commit/b5b0af0f119a2b758149c81cfdd255e8447488e9))
+- report the epoch Ultralytics saved as best.pt ([5660ae6](https://github.com/ZoneMinder/pyzmNg/commit/5660ae6fda7c245bbabef552a49ba42d78af4996))
+- read training losses when Ultralytics passes loss_items as a dict ([79b6305](https://github.com/ZoneMinder/pyzmNg/commit/79b6305c1c9dfb222f17fa12c1dbdf428a6b658c))
+
+### Documentation
+
+- name the exact Ultralytics release that switched loss_items ([43d182a](https://github.com/ZoneMinder/pyzmNg/commit/43d182aeb0c0bad83ec76bd446c947453bf54545))
+
+### Features
+
+- treat ZoneMinder Inactive and Privacy zones as holes ([edf6a77](https://github.com/ZoneMinder/pyzmNg/commit/edf6a7771c7b575a3796d6e2fe14cff4c77935e6))
+
+### Miscellaneous
+
+- bump version to v2.5.11 ([57f198e](https://github.com/ZoneMinder/pyzmNg/commit/57f198e8a67451a52a892915abe19bb0856a81d1))
+
+### Refactoring
+
+- move zone filtering into pyzm/ml/zone_filter.py ([766d275](https://github.com/ZoneMinder/pyzmNg/commit/766d2754765faa39d90c711a05f9604a5332a1f5))
+
 ## [2.5.10] - 2026-12-07
 
 ### Bug Fixes
@@ -12,6 +37,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
+- update CHANGELOG for v2.5.10 ([9560761](https://github.com/ZoneMinder/pyzmNg/commit/95607617559a6c0ea0c537f822de604908e5aff4))
 - explain the URL-mode fetch-failure log lines ([c1c4440](https://github.com/ZoneMinder/pyzmNg/commit/c1c44406591a6ac27a3a8a70b72eb1a5ab738ca3))
 
 ### Miscellaneous
