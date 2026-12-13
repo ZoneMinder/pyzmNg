@@ -261,6 +261,7 @@ class ModelPipeline:
                 zone_dicts.append({
                     "name": z.name, "points": points,
                     "pattern": z.pattern, "ignore_pattern": z.ignore_pattern,
+                    "type": z.type,
                 })
 
         # Group backends by model type, preserving order

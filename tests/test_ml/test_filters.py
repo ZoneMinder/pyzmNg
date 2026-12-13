@@ -765,3 +765,57 @@ class TestMatchPastDetectionsPure:
             ignore_labels=["dog"],
         )
         assert len(result) == 1
+
+
+# ===================================================================
+# Inactive and Privacy zones cut holes in the other zones
+# ===================================================================
+
+_YARD = [(0, 0), (1000, 0), (1000, 1000), (0, 1000)]
+_TREE = [(400, 100), (600, 100), (600, 500), (400, 500)]
+_ON_TREE = (420, 150, 580, 450)        # fully inside the tree zone
+_ON_DRIVEWAY = (100, 600, 200, 900)    # nowhere near the tree
+_PAST_TREE = (550, 300, 700, 450)      # starts on the tree, reaches into the yard
+
+
+def _hole_zones(hole_type: str = "Inactive") -> list[dict]:
+    from pyzm.models.zm import Zone
+
+    return [
+        Zone(name="All", points=_YARD, type="Active").as_dict(),
+        Zone(name="Tree", points=_TREE, type=hole_type).as_dict(),
+    ]
+
+
+@pytest.mark.integration
+class TestFilterByZoneHoles:
+    """A ZoneMinder Inactive or Privacy zone removes its area from the others."""
+
+    @pytest.mark.parametrize("strategy", ["any_matching", "first_intersecting", "largest_overlap"])
+    @pytest.mark.parametrize("hole_type", ["Inactive", "Privacy"])
+    def test_box_inside_hole_is_dropped(self, strategy, hole_type):
+        from pyzm.ml.filters import filter_by_zone
+
+        dets = [_det("person", *_ON_TREE), _det("person", *_ON_DRIVEWAY)]
+        kept, error_boxes = filter_by_zone(dets, _hole_zones(hole_type), (1000, 1000), strategy=strategy)
+
+        assert [d.bbox.as_list() for d in kept] == [list(_ON_DRIVEWAY)]
+        assert [b.as_list() for b in error_boxes] == [list(_ON_TREE)]
+
+    @pytest.mark.parametrize("strategy", ["any_matching", "first_intersecting", "largest_overlap"])
+    def test_box_reaching_past_hole_is_kept(self, strategy):
+        from pyzm.ml.filters import filter_by_zone
+
+        kept, _ = filter_by_zone([_det("person", *_PAST_TREE)], _hole_zones(), (1000, 1000), strategy=strategy)
+
+        assert [d.bbox.as_list() for d in kept] == [list(_PAST_TREE)]
+
+    def test_only_hole_zones_keep_the_rest_of_the_image(self):
+        from pyzm.ml.filters import filter_by_zone
+        from pyzm.models.zm import Zone
+
+        zones = [Zone(name="Tree", points=_TREE, type="Inactive").as_dict()]
+        dets = [_det("person", *_ON_TREE), _det("person", *_ON_DRIVEWAY)]
+        kept, _ = filter_by_zone(dets, zones, (1000, 1000))
+
+        assert [d.bbox.as_list() for d in kept] == [list(_ON_DRIVEWAY)]

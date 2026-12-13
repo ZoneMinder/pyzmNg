@@ -333,6 +333,22 @@ class TestMonitorOOP:
         mock_api.get.assert_called_with("zones/forMonitor/1.json")
 
     @patch("pyzm.client.ZMAPI")
+    def test_monitor_get_zones_keeps_type(self, mock_zmapi_cls):
+        mock_api = _make_mock_api()
+        mock_api.get.side_effect = [
+            {"monitors": [_sample_monitor_api_data(1, "Front Door")]},
+            {"zones": [
+                {"Zone": {"Name": "All", "Type": "Active", "Coords": "0,0 100,0 100,100 0,100"}},
+                {"Zone": {"Name": "Tree", "Type": "Inactive", "Coords": "40,10 60,10 60,50 40,50"}},
+            ]},
+        ]
+        mock_zmapi_cls.return_value = mock_api
+
+        from pyzm.client import ZMClient
+        zones = ZMClient(api_url="https://zm.example.com/zm/api").monitor(1).get_zones()
+        assert [(z.name, z.type) for z in zones] == [("All", "Active"), ("Tree", "Inactive")]
+
+    @patch("pyzm.client.ZMAPI")
     def test_monitor_get_zones_float_coords(self, mock_zmapi_cls):
         """Percentage-based coords (floats) must parse without error. Ref: ZoneMinder/zmeventnotificationNg#18"""
         mock_api = _make_mock_api()

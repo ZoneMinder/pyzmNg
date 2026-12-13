@@ -11,6 +11,7 @@ import re
 
 from pyzm.models.config import ZoneMatchStrategy
 from pyzm.models.detection import BBox, Detection
+from pyzm.models.zm import HOLE_ZONE_TYPES
 
 logger = logging.getLogger("pyzm.ml")
 
@@ -18,6 +19,31 @@ logger = logging.getLogger("pyzm.ml")
 def _zone_points(zone: dict) -> list:
     """Polygon points of *zone*, accepting either the ``points`` or ``value`` key."""
     return zone.get("points") or zone.get("value", [])
+
+
+def _zone_shapes(zones: list[dict], image_shape: tuple[int, int], Polygon) -> list[tuple[dict, object]]:
+    """Pair each zone that can keep detections with its shape.
+
+    Zones whose ``type`` is in :data:`HOLE_ZONE_TYPES` keep nothing.  Their
+    area is cut out of every other zone, and when they are the only zones,
+    out of the full image.
+    """
+    holes = [Polygon(_zone_points(z)) for z in zones if z.get("type") in HOLE_ZONE_TYPES]
+    keepers = [z for z in zones if z.get("type") not in HOLE_ZONE_TYPES]
+    if not holes:
+        return [(z, Polygon(_zone_points(z))) for z in keepers]
+
+    from shapely.ops import unary_union
+
+    def valid(poly):
+        # difference() raises on self-intersecting polygons; buffer(0) repairs them
+        return poly if poly.is_valid else poly.buffer(0)
+
+    if not keepers:
+        h, w = image_shape
+        keepers = [{"name": "full_image", "points": [(0, 0), (w, 0), (w, h), (0, h)]}]
+    cut = unary_union([valid(p) for p in holes])
+    return [(z, valid(Polygon(_zone_points(z))).difference(cut)) for z in keepers]
 
 
 def _zone_verdict(det: Detection, zone: dict) -> bool:
@@ -50,11 +76,10 @@ def _zone_verdict(det: Detection, zone: dict) -> bool:
     return False
 
 
-def _keep_any_matching(det: Detection, bbox_poly, zones: list[dict], Polygon) -> bool:
+def _keep_any_matching(det: Detection, bbox_poly, shapes: list[tuple[dict, object]]) -> bool:
     """Keep as soon as any intersecting zone's pattern matches."""
-    for zone in zones:
+    for zone, zone_poly in shapes:
         zone_name = zone.get("name", "unnamed")
-        zone_poly = Polygon(_zone_points(zone))
         if not bbox_poly.intersects(zone_poly):
             logger.debug(
                 "filter_by_zone: %s does NOT intersect zone %s",
@@ -87,10 +112,9 @@ def _keep_any_matching(det: Detection, bbox_poly, zones: list[dict], Polygon) ->
     return False
 
 
-def _keep_first_intersecting(det: Detection, bbox_poly, zones: list[dict], Polygon) -> bool:
+def _keep_first_intersecting(det: Detection, bbox_poly, shapes: list[tuple[dict, object]]) -> bool:
     """The first zone the box intersects decides, whether or not it matches."""
-    for zone in zones:
-        zone_poly = Polygon(_zone_points(zone))
+    for zone, zone_poly in shapes:
         if not bbox_poly.intersects(zone_poly):
             logger.debug(
                 "filter_by_zone: %s does NOT intersect zone %s",
@@ -101,14 +125,13 @@ def _keep_first_intersecting(det: Detection, bbox_poly, zones: list[dict], Polyg
     return False
 
 
-def _keep_largest_overlap(det: Detection, bbox_poly, zones: list[dict], Polygon) -> bool:
+def _keep_largest_overlap(det: Detection, bbox_poly, shapes: list[tuple[dict, object]]) -> bool:
     """The zone covering most of the bounding box decides.  Ties go to the
     earlier zone."""
     best_zone: dict | None = None
     best_area = -1.0
 
-    for zone in zones:
-        zone_poly = Polygon(_zone_points(zone))
+    for zone, zone_poly in shapes:
         if not bbox_poly.intersects(zone_poly):
             logger.debug(
                 "filter_by_zone: %s does NOT intersect zone %s",
@@ -152,8 +175,11 @@ def filter_by_zone(
         Raw detections from a backend.
     zones:
         Each zone is a dict-like with ``name`` (str), ``points``
-        (list of (x, y) tuples), and optionally ``pattern`` (str | None) and
-        ``ignore_pattern`` (str | None).  These can be
+        (list of (x, y) tuples), and optionally ``pattern`` (str | None),
+        ``ignore_pattern`` (str | None) and ``type`` (the ZoneMinder zone
+        type).  A zone whose type is ``Inactive`` or ``Privacy`` keeps
+        nothing; its area is cut out of the other zones (or of the full
+        image, if there are no others).  These can be
         :class:`pyzm.models.zm.Zone` objects turned into dicts via
         :meth:`as_dict`, or simple dicts.
     image_shape:
@@ -191,13 +217,14 @@ def filter_by_zone(
     from shapely.geometry import Polygon  # optional dependency
 
     keep_fn = _ZONE_STRATEGIES[ZoneMatchStrategy(strategy)]
+    shapes = _zone_shapes(zones, image_shape, Polygon)
 
     kept: list[Detection] = []
     error_boxes: list[BBox] = []
 
     for det in detections:
         bbox_poly = Polygon(det.bbox.as_polygon_coords())
-        if keep_fn(det, bbox_poly, zones, Polygon):
+        if keep_fn(det, bbox_poly, shapes):
             kept.append(det)
         else:
             error_boxes.append(det.bbox)

@@ -777,6 +777,35 @@ class TestZoneMatchStrategyWiring:
         assert len(result.error_boxes) == 1
 
 
+@pytest.mark.integration
+class TestZoneHoleWiring:
+    """A ZoneMinder Inactive zone reaches the real zone filter as a hole.
+
+    Real filter_by_zone here (needs shapely) -- only the backend is mocked.
+    """
+
+    @patch("pyzm.ml.pipeline._create_backend")
+    def test_detection_inside_inactive_zone_is_dropped(self, mock_create):
+        from pyzm.ml.pipeline import ModelPipeline
+        from pyzm.models.zm import Zone
+
+        mock_create.return_value = _make_mock_backend(
+            "yolo", [_det("person", 420, 150, 580, 450), _det("person", 100, 600, 200, 900)],
+        )
+        pipeline = ModelPipeline(DetectorConfig(models=[_make_model_config("yolo")]))
+        mock_image = MagicMock()
+        mock_image.shape = (1000, 1000, 3)
+        zones = [
+            Zone(name="All", points=[(0, 0), (1000, 0), (1000, 1000), (0, 1000)], type="Active"),
+            Zone(name="Tree", points=[(400, 100), (600, 100), (600, 500), (400, 500)], type="Inactive"),
+        ]
+
+        result = pipeline.run(mock_image, zones=zones)
+
+        assert [d.bbox.as_list() for d in result.detections] == [[100, 600, 200, 900]]
+        assert [b.as_list() for b in result.error_boxes] == [[420, 150, 580, 450]]
+
+
 # ===================================================================
 # TestLoadFailure
 # ===================================================================
