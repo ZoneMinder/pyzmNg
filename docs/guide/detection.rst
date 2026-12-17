@@ -669,7 +669,9 @@ most for small objects, such as a person far from the camera: shrinking a frame
 to 416px can leave them too few pixels to detect, and a model trained at a
 larger size precisely to catch them loses that advantage at a smaller one. A
 larger input costs more time per frame; set ``model_width``/``model_height`` to
-trade accuracy for speed. This dispatch is handled by
+trade accuracy for speed. The stock YOLOv3 and YOLOv4 ``.cfg`` files declare
+608x608, so set both to 416 if you want those models to run at 416px. This
+dispatch is handled by
 the ``create_yolo_backend()`` factory — you just set ``framework: opencv`` and
 the right backend is chosen.
 
