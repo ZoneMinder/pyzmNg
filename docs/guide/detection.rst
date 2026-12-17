@@ -660,9 +660,20 @@ All backends implement the ``MLBackend`` interface (``load()``,
 
 The YOLO backend is selected automatically based on the weights file extension:
 ``.onnx`` files use ``YoloOnnx`` (with letterboxing, end-to-end model support,
-and 640px default input), while ``.weights`` files use ``YoloDarknet`` (with
-416px default input). This dispatch is handled by the ``create_yolo_backend()``
-factory — you just set ``framework: opencv`` and the right backend is chosen.
+and 640px default input), while ``.weights`` files use ``YoloDarknet``. When
+``model_width``/``model_height`` aren't set, ``YoloDarknet`` runs the network at
+the ``width``/``height`` in the ``[net]`` section of its ``.cfg``, and at 416px
+only if the ``.cfg`` doesn't give them. That covers models ``pyzm.serve``
+discovers on disk, which carry no size of their own. The input size matters
+most for small objects, such as a person far from the camera: shrinking a frame
+to 416px can leave them too few pixels to detect, and a model trained at a
+larger size precisely to catch them loses that advantage at a smaller one. A
+larger input costs more time per frame; set ``model_width``/``model_height`` to
+trade accuracy for speed. The stock YOLOv3 and YOLOv4 ``.cfg`` files declare
+608x608, so set both to 416 if you want those models to run at 416px. This
+dispatch is handled by
+the ``create_yolo_backend()`` factory — you just set ``framework: opencv`` and
+the right backend is chosen.
 
 .. important::
 

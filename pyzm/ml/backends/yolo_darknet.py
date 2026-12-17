@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import time as _time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pyzm.ml.backends.yolo import YoloBase, _cv2_version
@@ -19,6 +20,34 @@ if TYPE_CHECKING:
 logger = logging.getLogger("pyzm.ml")
 
 
+def _cfg_input_size(cfg_path: str | None) -> tuple[int | None, int | None]:
+    """Return the ``width`` and ``height`` from the ``[net]`` section of a Darknet .cfg.
+
+    Either value is None when the file can't be read or doesn't set it.
+    """
+    if not cfg_path:
+        return None, None
+    try:
+        lines = Path(cfg_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        logger.debug("Could not read %s for its input size", cfg_path, exc_info=True)
+        return None, None
+    size: dict[str, int] = {}
+    in_net = False
+    for raw in lines:
+        line = raw.split("#", 1)[0].strip()
+        if line.startswith("["):
+            if in_net:
+                break
+            in_net = line.lower() == "[net]"
+            continue
+        key, sep, value = line.partition("=")
+        key, value = key.strip().lower(), value.strip()
+        if in_net and sep and key in ("width", "height") and value.isdigit():
+            size[key] = int(value)
+    return size.get("width"), size.get("height")
+
+
 class YoloDarknet(YoloBase):
     """Darknet/OpenCV DNN backend for legacy YOLO (.weights/.cfg models)."""
 
@@ -27,6 +56,14 @@ class YoloDarknet(YoloBase):
     def __init__(self, config: "ModelConfig") -> None:
         super().__init__(config)
         self._is_get_unconnected_api_list = False
+        # A network runs best at the size it was trained for, which its .cfg
+        # declares. This matters most for small objects: a model trained at a
+        # larger size to detect them loses that when frames are shrunk to the
+        # default. Use the .cfg size unless the config sets one; models the
+        # gateway discovers on disk never do. Refs #112
+        cfg_w, cfg_h = _cfg_input_size(config.config)
+        self.model_width = config.model_width or cfg_w or self._DEFAULT_DIM
+        self.model_height = config.model_height or cfg_h or self._DEFAULT_DIM
 
     def _load_model(self) -> None:
         import cv2
