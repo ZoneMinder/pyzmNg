@@ -95,3 +95,65 @@ class TestDarknetOnOpenCV5:
         obj = _make_darknet()
         _load_with_cv2_version(obj, "4.4.0")
         assert obj._is_get_unconnected_api_list is False
+
+
+# ---------------------------------------------------------------------------
+# Input size from the .cfg
+# ---------------------------------------------------------------------------
+
+_CFG = """[net]
+batch=64
+width=576   # trained at 576
+height=320
+
+[convolutional]
+size=3
+
+[yolo]
+width=999
+"""
+
+
+def _darknet_with(tmp_path, **config):
+    from pyzm.ml.backends.yolo_darknet import YoloDarknet
+    from pyzm.models.config import ModelConfig
+
+    cfg = tmp_path / "model.cfg"
+    cfg.write_text(_CFG)
+    return YoloDarknet(ModelConfig(
+        name="trained", weights=str(tmp_path / "model.weights"), config=str(cfg),
+        disable_locks=True, **config,
+    ))
+
+
+class TestInputSizeFromCfg:
+    def test_uses_net_section_size_when_config_sets_none(self, tmp_path):
+        obj = _darknet_with(tmp_path)
+        assert (obj.model_width, obj.model_height) == (576, 320)
+
+    def test_explicit_size_wins_over_cfg(self, tmp_path):
+        obj = _darknet_with(tmp_path, model_width=416, model_height=416)
+        assert (obj.model_width, obj.model_height) == (416, 416)
+
+    def test_unreadable_cfg_falls_back_to_default(self, tmp_path):
+        from pyzm.ml.backends.yolo_darknet import YoloDarknet
+        from pyzm.models.config import ModelConfig
+
+        obj = YoloDarknet(ModelConfig(
+            name="trained", weights=str(tmp_path / "model.weights"),
+            config=str(tmp_path / "missing.cfg"), disable_locks=True,
+        ))
+        assert (obj.model_width, obj.model_height) == (416, 416)
+
+    def test_gateway_discovered_model_uses_cfg_size(self, tmp_path):
+        """pyzm.serve builds the ModelConfig from the files on disk, with no size."""
+        from pyzm.ml.backends.yolo_darknet import YoloDarknet
+        from pyzm.ml.detector import _model_config_from_file
+
+        (tmp_path / "model.cfg").write_text(_CFG)
+        weights = tmp_path / "model.weights"
+        weights.write_bytes(b"\0")
+        (tmp_path / "model.names").write_text("dog\nperson\n")
+
+        obj = YoloDarknet(_model_config_from_file(weights, tmp_path))
+        assert (obj.model_width, obj.model_height) == (576, 320)
