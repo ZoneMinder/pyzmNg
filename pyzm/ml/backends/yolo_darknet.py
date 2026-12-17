@@ -28,7 +28,7 @@ def _cfg_input_size(cfg_path: str | None) -> tuple[int | None, int | None]:
     if not cfg_path:
         return None, None
     try:
-        lines = Path(cfg_path).read_text().splitlines()
+        lines = Path(cfg_path).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         logger.debug("Could not read %s for its input size", cfg_path, exc_info=True)
         return None, None

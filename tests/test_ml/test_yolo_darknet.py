@@ -145,6 +145,19 @@ class TestInputSizeFromCfg:
         ))
         assert (obj.model_width, obj.model_height) == (416, 416)
 
+    def test_non_utf8_cfg_still_gives_its_size(self, tmp_path):
+        """OpenCV loads a .cfg with a Latin-1 comment, so reading it must not raise."""
+        from pyzm.ml.backends.yolo_darknet import YoloDarknet
+        from pyzm.models.config import ModelConfig
+
+        cfg = tmp_path / "model.cfg"
+        cfg.write_bytes(b"# entra\xeenement\n" + _CFG.encode())
+        obj = YoloDarknet(ModelConfig(
+            name="trained", weights=str(tmp_path / "model.weights"),
+            config=str(cfg), disable_locks=True,
+        ))
+        assert (obj.model_width, obj.model_height) == (576, 320)
+
     def test_gateway_discovered_model_uses_cfg_size(self, tmp_path):
         """pyzm.serve builds the ModelConfig from the files on disk, with no size."""
         from pyzm.ml.backends.yolo_darknet import YoloDarknet
