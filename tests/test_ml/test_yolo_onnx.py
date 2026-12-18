@@ -227,3 +227,89 @@ class TestMissingOnnxPackage:
                 yolo.populate_class_labels()
 
         assert yolo.classes == ["person", "car"]
+
+
+# ---------------------------------------------------------------------------
+# Input size from the model
+# ---------------------------------------------------------------------------
+
+def _fake_sized_onnx(input_shape, imgsz=None):
+    """A stand-in ``onnx`` module whose model declares ``input_shape``."""
+    from types import SimpleNamespace as NS
+
+    meta = [NS(key="names", value="{0: 'dog', 1: 'person'}")]
+    if imgsz is not None:
+        meta.append(NS(key="imgsz", value=imgsz))
+    dims = [NS(dim_value=v) for v in input_shape]
+    model = NS(
+        metadata_props=meta,
+        graph=NS(
+            input=[NS(type=NS(tensor_type=NS(shape=NS(dim=dims))))],
+            output=[],
+            node=[],
+        ),
+    )
+    return NS(load=lambda _path: model)
+
+
+class TestInputSizeFromModel:
+    """A model exported at another size must run at that size, not at 640.
+
+    It matters most for small objects, and an export with a fixed input
+    cannot run at any other size at all. Refs #114
+    """
+
+    @staticmethod
+    def _load(fake, **config):
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+        from pyzm.models.config import ModelConfig
+
+        yolo = YoloOnnx(ModelConfig(
+            name="trained", weights="trained.onnx", disable_locks=True, **config,
+        ))
+        with patch.dict(sys.modules, {"onnx": fake}):
+            assert yolo._load_onnx_metadata() == ["dog", "person"]
+        return yolo
+
+    def test_static_input_shape_sets_size(self):
+        yolo = self._load(_fake_sized_onnx((1, 3, 576, 704)))
+        assert (yolo.model_width, yolo.model_height) == (704, 576)
+
+    def test_dynamic_input_uses_ultralytics_imgsz(self):
+        yolo = self._load(_fake_sized_onnx((1, 3, 0, 0), imgsz="[576, 704]"))
+        assert (yolo.model_width, yolo.model_height) == (704, 576)
+
+    def test_no_size_in_model_keeps_default(self):
+        yolo = self._load(_fake_sized_onnx((1, 3, 0, 0)))
+        assert (yolo.model_width, yolo.model_height) == (640, 640)
+
+    def test_explicit_size_wins_over_model(self):
+        yolo = self._load(_fake_sized_onnx((1, 3, 960, 960)),
+                          model_width=640, model_height=640)
+        assert (yolo.model_width, yolo.model_height) == (640, 640)
+
+    def test_gateway_discovered_model_uses_its_size(self, tmp_path):
+        """pyzm.serve builds the ModelConfig from the files on disk, with no
+        size; a real ONNX file exported at 704x576 must run at 704x576."""
+        onnx = pytest.importorskip("onnx")
+        from onnx import TensorProto, helper
+
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+        from pyzm.ml.detector import _model_config_from_file
+
+        graph = helper.make_graph(
+            [helper.make_node("Identity", ["images"], ["output0"])],
+            "tiny",
+            [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, 576, 704])],
+            [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 3, 576, 704])],
+        )
+        model = helper.make_model(graph)
+        helper.set_model_props(model, {"names": "{0: 'dog', 1: 'person'}"})
+        weights = tmp_path / "trained.onnx"
+        onnx.save(model, str(weights))
+
+        yolo = YoloOnnx(_model_config_from_file(weights, tmp_path))
+        yolo._config.disable_locks = True
+        assert (yolo.model_width, yolo.model_height) == (640, 640)  # before load
+        assert yolo._load_onnx_metadata() == ["dog", "person"]
+        assert (yolo.model_width, yolo.model_height) == (704, 576)
