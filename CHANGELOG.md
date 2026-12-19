@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 
 
+## [2.5.12] - 2026-12-19
+
+### Bug Fixes
+
+- warn when the config size does not match a fixed ONNX input ([858a2f4](https://github.com/ZoneMinder/pyzmNg/commit/858a2f4c5bac7074f3fc9578e787d3765a38aea0))
+- read the Darknet input size from a .cfg that is not UTF-8 ([9a4fb4b](https://github.com/ZoneMinder/pyzmNg/commit/9a4fb4b7bbaa9472f09bb569a0a203eac21f554a))
+
+### Documentation
+
+- say that stock YOLOv3 and YOLOv4 run at 608x608 ([dd51090](https://github.com/ZoneMinder/pyzmNg/commit/dd51090d0908291fbf53fb41b695d2607f34f1a8))
+
+### Miscellaneous
+
+- bump version to v2.5.12 ([b57e16d](https://github.com/ZoneMinder/pyzmNg/commit/b57e16d9f8476bcfdfd0f688f7184c1eaa200dec))
+
 ## [2.5.11] - 2026-12-13
 
 ### Bug Fixes
@@ -14,6 +29,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
+- update CHANGELOG for v2.5.11 ([f5d2d4c](https://github.com/ZoneMinder/pyzmNg/commit/f5d2d4c896de4b2047b9b1e749e9db2952cd1452))
 - name the exact Ultralytics release that switched loss_items ([43d182a](https://github.com/ZoneMinder/pyzmNg/commit/43d182aeb0c0bad83ec76bd446c947453bf54545))
 
 ### Features
