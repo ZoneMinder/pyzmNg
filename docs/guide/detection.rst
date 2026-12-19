@@ -695,6 +695,20 @@ the right backend is chosen.
    upper OpenCV bound. Pin with ``pip install "opencv-contrib-python<5"`` only
    for as long as you still run ``.weights`` models.
 
+When ``model_width``/``model_height`` aren't set, ``YoloOnnx`` runs a model at
+the input size it was exported for: the shape of its input tensor when the
+export fixed it, otherwise the ``imgsz`` Ultralytics stores in its metadata,
+and 640px only when the model gives neither. That covers models ``pyzm.serve``
+discovers on disk, which carry no size of their own. The input size matters
+most for small objects, such as a person far from the camera: a model exported
+at a larger size, or at the camera's native resolution, sees them with more
+pixels, and shrinking its frames to 640x640 throws that away. Exports can be
+rectangular; for 704x576 cameras, ``yolo export ... imgsz=576,704`` (height,
+width) runs at native resolution with no padding, at about the cost of
+640x640. A model exported with a fixed input runs only at that size, so a
+``model_width``/``model_height`` that differs from it makes OpenCV fail;
+pyzm logs a warning when it loads such a model.
+
 
 Match and frame strategies
 ---------------------------
