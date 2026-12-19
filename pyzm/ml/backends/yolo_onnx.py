@@ -19,13 +19,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger("pyzm.ml")
 
 
-def _onnx_input_size(model, meta: dict[str, str]) -> tuple[int | None, int | None]:
-    """Return the ``(width, height)`` an ONNX model was exported for.
+def _onnx_input_size(model, meta: dict[str, str]) -> tuple[int | None, int | None, bool]:
+    """Return the ``(width, height, fixed)`` an ONNX model was exported for.
 
     The input tensor's shape is authoritative when the export fixed it.
     Dynamic exports leave those dims at 0, so fall back to the ``imgsz``
     (``[height, width]``) that Ultralytics stores in the metadata.
-    Either value is None when the model gives neither.
+    Either size is None when the model gives neither; ``fixed`` is True
+    only when the size comes from a fixed input shape.
     """
     import ast as _ast
 
@@ -33,13 +34,13 @@ def _onnx_input_size(model, meta: dict[str, str]) -> tuple[int | None, int | Non
         dims = model.graph.input[0].type.tensor_type.shape.dim
         shape = [d.dim_value for d in dims]
         if len(shape) == 4 and shape[2] > 0 and shape[3] > 0:
-            return shape[3], shape[2]
+            return shape[3], shape[2], True
     except (AttributeError, IndexError):
         pass
     try:
         imgsz = _ast.literal_eval(meta.get("imgsz", ""))
     except (ValueError, SyntaxError):
-        return None, None
+        return None, None, False
     if isinstance(imgsz, int):
         imgsz = [imgsz, imgsz]
     if (
@@ -47,8 +48,8 @@ def _onnx_input_size(model, meta: dict[str, str]) -> tuple[int | None, int | Non
         and len(imgsz) == 2
         and all(isinstance(v, int) and v > 0 for v in imgsz)
     ):
-        return imgsz[1], imgsz[0]
-    return None, None
+        return imgsz[1], imgsz[0], False
+    return None, None, False
 
 
 class YoloOnnx(YoloBase):
@@ -130,7 +131,7 @@ class YoloOnnx(YoloBase):
         replaces the 640 default whenever the config does not set one; models
         the gateway discovers on disk never do.  Refs #114
         """
-        model_w, model_h = _onnx_input_size(model, meta)
+        model_w, model_h, fixed = _onnx_input_size(model, meta)
         if self._config.model_width is None and model_w:
             self.model_width = model_w
         if self._config.model_height is None and model_h:
@@ -138,6 +139,13 @@ class YoloOnnx(YoloBase):
         if model_w and model_h:
             logger.debug(
                 "%s: model input size %dx%d, running at %dx%d",
+                self.name, model_w, model_h, self.model_width, self.model_height,
+            )
+        if fixed and (self.model_width, self.model_height) != (model_w, model_h):
+            logger.warning(
+                "%s: model has a fixed %dx%d input but model_width/model_height "
+                "ask for %dx%d; OpenCV will fail on every frame. Remove them "
+                "or set them to the model's size",
                 self.name, model_w, model_h, self.model_width, self.model_height,
             )
 

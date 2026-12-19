@@ -706,7 +706,8 @@ pixels, and shrinking its frames to 640x640 throws that away. Exports can be
 rectangular; for 704x576 cameras, ``yolo export ... imgsz=576,704`` (height,
 width) runs at native resolution with no padding, at about the cost of
 640x640. A model exported with a fixed input runs only at that size, so a
-``model_width``/``model_height`` that differs from it makes OpenCV fail.
+``model_width``/``model_height`` that differs from it makes OpenCV fail;
+pyzm logs a warning when it loads such a model.
 
 
 Match and frame strategies

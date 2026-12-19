@@ -313,3 +313,16 @@ class TestInputSizeFromModel:
         assert (yolo.model_width, yolo.model_height) == (640, 640)  # before load
         assert yolo._load_onnx_metadata() == ["dog", "person"]
         assert (yolo.model_width, yolo.model_height) == (704, 576)
+
+    def test_explicit_size_off_fixed_shape_warns(self, caplog):
+        """A fixed-input model cannot run at another size, so say so."""
+        with caplog.at_level(logging.WARNING, logger="pyzm.ml"):
+            self._load(_fake_sized_onnx((1, 3, 576, 704)), model_width=640)
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("704x576" in w and "640x576" in w for w in warnings), warnings
+
+    def test_explicit_size_on_dynamic_model_does_not_warn(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="pyzm.ml"):
+            self._load(_fake_sized_onnx((1, 3, 0, 0), imgsz="[576, 704]"),
+                       model_width=640, model_height=640)
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]
