@@ -44,6 +44,12 @@ class _ScriptedYolo(YoloBase):
         super().__init__(config)
         self._results = list(results)
         self.net = MagicMock()
+        self.net.getLayerNames.return_value = ["conv", "relu"]
+        self.net.getLayerId.side_effect = lambda name: name
+        self.layer_targets = {"conv": cv2.dnn.DNN_TARGET_CPU, "relu": cv2.dnn.DNN_TARGET_CUDA}
+        self.net.getLayer.side_effect = lambda name: MagicMock(
+            preferableTarget=self.layer_targets[name]
+        )
         self.classes = ["person"]
         # processor in effect at each forward call, in order
         self.forward_processors: list[str] = []
@@ -233,3 +239,55 @@ class TestLockFollowsFallback:
             b.detect(IMAGE)
             assert b.forward_processors[-1] == "gpu"
             assert b._lock_name.endswith("_gpu_lock")
+
+
+class TestOpenCV5RunsTheModelOnTheCpu:
+    """OpenCV 5 runs the whole model on the CPU if it has no CUDA, or no CUDA
+    code for one layer.  It raises nothing; only the layers' targets show it.
+    """
+
+    @staticmethod
+    def _yolo(monkeypatch, cv2_ver, on_gpu, **cfg):
+        monkeypatch.setattr("pyzm.ml.backends.yolo._cv2_version", lambda: cv2_ver)
+        yolo = _make([DETECTION, DETECTION], **cfg)
+        if not on_gpu:
+            yolo.layer_targets["relu"] = cv2.dnn.DNN_TARGET_CPU
+        return yolo
+
+    @pytest.mark.parametrize(
+        "targets, why", [([], "no CUDA support"), ([cv2.dnn.DNN_TARGET_CUDA], "did not run this model with CUDA")]
+    )
+    def test_reports_cpu_and_says_why_once(self, monkeypatch, caplog, targets, why):
+        monkeypatch.setattr(cv2.dnn, "getAvailableTargets", lambda _backend: targets)
+        yolo = self._yolo(monkeypatch, (5, 1, 0), on_gpu=False)
+
+        for _ in range(2):
+            assert [d.label for d in yolo.detect(IMAGE)] == ["person"]
+
+        assert yolo.processor == "cpu"
+        assert yolo.requested_processor == "gpu"
+        assert yolo._gpu.retry_at is None
+        assert caplog.text.count("ran the model on the CPU") == 1
+        assert why in caplog.text
+
+    def test_fails_every_request_when_cpu_fallback_is_disabled(self, monkeypatch):
+        yolo = self._yolo(monkeypatch, (5, 1, 0), on_gpu=False, allow_cpu_fallback=False)
+
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="ran the model on the CPU"):
+                yolo.detect(IMAGE)
+        assert yolo.processor == "cpu", "/models must not claim the GPU"
+        assert len(yolo.forward_processors) == 1, "the second request must not run the model"
+
+    def test_keeps_gpu_when_opencv_lists_no_layers(self, monkeypatch):
+        """OpenCV's ONNX Runtime engine lists none."""
+        yolo = self._yolo(monkeypatch, (5, 1, 0), on_gpu=False)
+        yolo.net.getLayerNames.return_value = []
+        yolo.detect(IMAGE)
+        assert yolo.processor == "gpu"
+
+    @pytest.mark.parametrize("cv2_ver, on_gpu", [((5, 1, 0), True), ((4, 14, 0), False)])
+    def test_keeps_gpu(self, monkeypatch, cv2_ver, on_gpu):
+        yolo = self._yolo(monkeypatch, cv2_ver, on_gpu)
+        yolo.detect(IMAGE)
+        assert yolo.processor == "gpu"

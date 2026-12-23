@@ -391,7 +391,9 @@ A ``gpu`` model that hits a CUDA error moves to CPU so the frame is still
 detected, and retries the GPU after ``gpu_retry_seconds`` (doubling the wait
 after each further failure, up to 15 minutes). Set ``gpu_retry_seconds=0`` to
 make the fallback permanent, or ``allow_cpu_fallback=False`` to raise instead
-of degrading. On a long-running server, see :ref:`serve-gpu-fallback` for how
+of degrading. If OpenCV 5 runs a ``gpu`` model on the CPU by its own choice,
+pyzm reports ``cpu`` after the first detection and does not retry. On a
+long-running server, see :ref:`serve-gpu-fallback` for how
 to detect a model that is currently degraded.
 
 See the API reference for the full list of fields (face-specific,
@@ -692,8 +694,10 @@ the right backend is chosen.
 
    Darknet is the only thing holding OpenCV below 5.0, so prefer the ONNX
    models (YOLOv11, YOLOv26): they are more accurate, faster, and have no
-   upper OpenCV bound. Pin with ``pip install "opencv-contrib-python<5"`` only
-   for as long as you still run ``.weights`` models.
+   upper OpenCV bound on the CPU. Pin with ``pip install "opencv-contrib-python<5"`` only
+   for as long as you still run ``.weights`` models. On the GPU, OpenCV 5.1.0
+   still runs YOLOv11 and YOLOv26 on the CPU, even when built with CUDA; 4.14
+   built with CUDA uses the GPU. See :ref:`serve-gpu-fallback`.
 
 When ``model_width``/``model_height`` aren't set, ``YoloOnnx`` runs a model at
 the input size it was exported for: the shape of its input tensor when the

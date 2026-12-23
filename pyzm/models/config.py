@@ -181,10 +181,11 @@ class ModelConfig(BaseModel):
 
     # GPU fallback policy (OpenCV DNN backends).
     # A CUDA failure normally degrades the model to CPU so the request is still
-    # answered. allow_cpu_fallback=False raises instead, for deployments that
-    # would rather fail than answer slowly and silently. gpu_retry_seconds is
-    # how long to stay on CPU before probing the GPU again -- the wait doubles
-    # after each further failure, and 0 makes the fallback permanent.
+    # answered. allow_cpu_fallback=False raises instead, also when OpenCV does
+    # not use the GPU, for deployments that would rather fail than answer slowly
+    # and silently. gpu_retry_seconds is how long to stay on CPU before probing
+    # the GPU again -- the wait doubles after each further failure, and 0 makes
+    # the fallback permanent.
     allow_cpu_fallback: bool = True
     gpu_retry_seconds: int = 60
 
@@ -599,9 +600,9 @@ class ServerConfig(BaseModel):
         default=True,
         description=(
             "When False, a model asked to run on the GPU raises instead of "
-            "degrading to CPU after a CUDA failure. A gateway that has quietly "
-            "become a CPU gateway is invisible to its callers; failing the "
-            "request instead is not."
+            "degrading to CPU after a CUDA failure, or when OpenCV does not "
+            "use the GPU. A gateway that has quietly become a CPU gateway is "
+            "invisible to its callers; failing the request instead is not."
         ),
     )
     gpu_retry_seconds: int | None = Field(

@@ -630,7 +630,7 @@ CLI options
      - ``cpu``, ``gpu``, or ``tpu``
    * - ``--no-cpu-fallback``
      - off
-     - Fail a request instead of degrading to CPU when GPU inference errors.
+     - Fail a request when the GPU fails or OpenCV does not use it, instead of degrading to CPU.
        See :ref:`serve-gpu-fallback`.
    * - ``--gpu-retry-seconds``
      - ``60``
@@ -741,6 +741,16 @@ logged at ``ERROR`` / ``INFO`` by the ``pyzm.ml`` logger:
      is/are busy or unavailable. Falling back to CPU; retrying GPU in 60 seconds.
    pyzm.ml INFO  yolo11m: retrying GPU inference after an earlier CPU fallback
 
+**OpenCV 5 can choose the CPU itself.** It raises nothing when it has no usable
+CUDA, or cannot run one layer of the model with CUDA: it runs the whole model on
+the CPU. The server sees this at the model's first detection, logs an ``ERROR``
+and reports ``cpu``. This one is not temporary: ``--gpu-retry-seconds`` does not
+apply. Install an OpenCV that can run the model on the GPU, such as 4.14 built
+with CUDA, or set ``--processor cpu``. A restart, also one triggered by the health
+check below, helps only if the GPU was not ready when the server started. With
+``--no-cpu-fallback`` every request for that model fails, and clients get no
+detections from it.
+
 **Detecting a degraded server.** Logs are not a monitor. ``GET /models``
 reports, per model, the ``processor`` in use right now and the
 ``requested_processor`` it was configured with; a gateway that has degraded is
@@ -765,7 +775,8 @@ healthcheck can use it directly:
 answer it slowly and silently -- a caller cannot tell a slow answer from a fast
 one, but it can act on an error. ``--no-cpu-fallback`` makes a GPU failure
 propagate instead: ``/infer`` returns ``{"detections": [], "error": "..."}``
-and the model stays on GPU for the next request.
+and the model stays on GPU for the next request, unless OpenCV 5 chose the CPU
+(see above).
 
 .. code-block:: bash
 
