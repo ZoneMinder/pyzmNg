@@ -104,8 +104,8 @@ def _fake_yolo26_onnx(*, with_pre_nms: bool = True, out_shape=(1, 300, 6)):
 
     nodes = [NS(op_type="Conv", name="/model.0/Conv")]
     if with_pre_nms:
-        nodes += [NS(op_type="Transpose", name="/model.23/Transpose"),
-                  NS(op_type="Split", name="/model.23/Split")]
+        nodes += [NS(op_type="Transpose", name="/model.23/Transpose", output=["raw"]),
+                  NS(op_type="Split", name="/model.23/Split", output=["box", "cls"])]
     dims = [NS(dim_value=v) for v in out_shape]
     model = NS(
         metadata_props=[NS(key="end2end", value="True"),
@@ -151,6 +151,127 @@ class TestNativeE2EByOpenCVVersion:
         yolo = self._load((4, 13, 0), with_pre_nms=False)
         assert yolo.is_native_e2e is True
         assert yolo.pre_nms_layer is None
+
+
+def _save_tiny26(path, *, columns=6, extra=False):
+    """A real ONNX file shaped like YOLO26: candidates, then a step that reorders
+    them.  2 classes, 8 candidates: input (1, 6, 8), candidates (1, 8, 6).
+    ``columns`` is the declared width of the output, None for an open one.
+    ``extra`` splits off a third part, as a pose model does with its keypoints.
+    """
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    parts, sizes = (["box", "cls", "kpt"], [4, 1, 1]) if extra else (["box", "cls"], [4, 2])
+    nodes = [
+        helper.make_node("Transpose", ["images"], ["raw"], name="/t", perm=[0, 2, 1]),
+        helper.make_node("Split", ["raw", "sizes"], parts, name="/s", axis=2),
+        helper.make_node("Concat", ["cls", "box"], ["output0"], name="/c", axis=2),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "tiny26",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 6, 8])],
+        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 8, columns])],
+        [numpy_helper.from_array(np.array(sizes, dtype=np.int64), "sizes")],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=8)
+    helper.set_model_props(model, {"names": "{0: 'dog', 1: 'person'}", "end2end": "True"})
+    onnx.save(model, str(path))
+
+
+# One dog, corners (10, 20) to (30, 60), in the first of the 8 candidates.
+DOG = np.zeros((1, 6, 8), dtype=np.float32)
+DOG[0, :, 0] = [10, 20, 30, 60, 0.9, 0.1]
+
+
+class TestE2EStepIsCut:
+    """On OpenCV 5 pyzm loads YOLO26 without its last step, which has no CUDA code."""
+
+    @staticmethod
+    def _load(tmp_path, cv2_ver, **kw):
+        pytest.importorskip("cv2")
+        pytest.importorskip("onnx")
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+        from pyzm.models.config import ModelConfig
+
+        weights = tmp_path / "tiny26.onnx"
+        _save_tiny26(weights, **kw)
+        yolo = YoloOnnx(ModelConfig(name="tiny26", weights=str(weights), disable_locks=True))
+        with patch("pyzm.ml.backends.yolo_onnx._cv2_version", return_value=cv2_ver):
+            yolo._load_model()
+        assert yolo.classes == ["dog", "person"]
+        return yolo
+
+    def test_reads_the_candidates(self, tmp_path):
+        yolo = self._load(tmp_path, (5, 1, 0))
+
+        # An empty frame first: it must not change how the next one is read.
+        assert yolo._forward_and_parse(np.zeros_like(DOG), 0, 0, 0.3) == ([], [], [])
+        ids, confs, boxes = yolo._forward_and_parse(DOG, 0, 0, 0.3)
+
+        assert ids == [0]
+        assert confs == pytest.approx([0.9])
+        assert boxes[0] == pytest.approx([10, 20, 20, 40])
+
+    def test_gpu_is_set_on_the_cut_net(self, tmp_path):
+        """The cut loads a new net; a backend set on the old one would be lost."""
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+
+        nets = []
+        with patch.object(YoloOnnx, "_setup_gpu", lambda self, _ver: nets.append(self.net)):
+            yolo = self._load(tmp_path, (5, 1, 0))
+        assert nets == [yolo.net]
+
+    def test_opencv4_reads_the_layer_by_name(self, tmp_path):
+        """4.x keeps its own way, and loads the file as it is.  Refs #95"""
+        pytest.importorskip("onnx")
+        with patch("onnx.utils.Extractor") as cut:
+            yolo = self._load(tmp_path, (4, 14, 0))
+        assert not cut.called
+        assert yolo.pre_nms_layer == "onnx_node!/t"
+        assert yolo.is_native_e2e is False
+
+    @pytest.mark.parametrize("columns", [6, None])
+    def test_failed_cut_reads_the_whole_model_on_opencv5(self, tmp_path, columns):
+        """Also when the export leaves the output's width open: that step's rows
+        read as candidates would turn class ids into confidences."""
+        pytest.importorskip("onnx")
+        with patch("onnx.utils.Extractor", side_effect=ValueError("bad graph")):
+            yolo = self._load(tmp_path, (5, 1, 0), columns=columns)
+        assert yolo.is_native_e2e is True
+
+    def test_model_with_extra_columns_is_not_cut(self, tmp_path):
+        pytest.importorskip("onnx")
+        with patch("onnx.utils.Extractor") as cut:
+            yolo = self._load(tmp_path, (5, 1, 0), extra=True, columns=5)
+        assert not cut.called
+        assert yolo.is_native_e2e is True
+
+    def test_unreadable_file_says_why(self, tmp_path):
+        """The metadata is now read before OpenCV opens the file."""
+        pytest.importorskip("cv2")
+        pytest.importorskip("onnx")
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+        from pyzm.models.config import ModelConfig
+
+        yolo = YoloOnnx(ModelConfig(name="x", weights=str(tmp_path / "gone.onnx"), disable_locks=True))
+        with pytest.raises(ValueError, match="No such file"):
+            yolo._load_model()
+
+    def test_cut_model_opencv_cannot_read_falls_back_to_the_file(self, tmp_path, caplog):
+        cv2 = pytest.importorskip("cv2")
+        read = cv2.dnn.readNetFromONNX
+
+        def only_files(model):
+            if not isinstance(model, str):
+                raise cv2.error("cannot read it")
+            return read(model)
+
+        with patch("cv2.dnn.readNetFromONNX", only_files), caplog.at_level(logging.WARNING):
+            yolo = self._load(tmp_path, (5, 1, 0))
+        assert "cannot read it" in caplog.text
+        assert yolo.is_native_e2e is True
 
 
 class TestMissingOnnxPackage:
