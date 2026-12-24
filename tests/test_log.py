@@ -93,6 +93,16 @@ class TestReadZmConfFull:
         result = _read_zm_conf_full(str(tmp_path))
         assert result["dbuser"] == "overridden"
 
+    @pytest.mark.parametrize("quote", ['"', "'", ""])
+    def test_quoted_values(self, tmp_path, quote):
+        """ZoneMinder accepts quoted values and drops the quotes."""
+        (tmp_path / "zm.conf").write_text(
+            "ZM_DB_PASS=%stestpass%s\nZM_PATH_LOGS=%s/tmp/zmlogs%s\n" % ((quote,) * 4)
+        )
+        result = _read_zm_conf_full(str(tmp_path))
+        assert result["dbpassword"] == "testpass"
+        assert result["logpath"] == "/tmp/zmlogs"
+
     def test_defaults_when_missing(self, tmp_path):
         (tmp_path / "zm.conf").write_text("")
         (tmp_path / "conf.d").mkdir()

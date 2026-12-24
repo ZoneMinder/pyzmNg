@@ -40,6 +40,17 @@ class TestReadZmConf:
         creds = _read_zm_conf(str(tmp_path))
         assert creds["user"] == "overridden"
 
+    @pytest.mark.parametrize("quote", ['"', "'", ""])
+    def test_quoted_values(self, tmp_path, quote):
+        """ZoneMinder accepts quoted values and drops the quotes."""
+        (tmp_path / "zm.conf").write_text("ZM_DB_PASS=base\nZM_DB_USER = %smyuser%s \n" % (quote, quote))
+        (tmp_path / "conf.d").mkdir()
+        (tmp_path / "conf.d" / "99-local.conf").write_text("ZM_DB_PASS=%sit's\"ok%s\n" % (quote, quote))
+
+        creds = _read_zm_conf(str(tmp_path))
+        assert creds["user"] == "myuser"
+        assert creds["password"] == "it's\"ok"
+
 
 class TestGetZmDb:
     """Tests for get_zm_db() with explicit credential overrides."""

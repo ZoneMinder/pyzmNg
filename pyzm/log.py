@@ -91,7 +91,7 @@ def _read_zm_conf_full(conf_path: str = "/etc/zm") -> dict[str, str]:
             parser.read_string("[zm_root]\n" + fh.read())
 
     section = parser["zm_root"] if parser.has_section("zm_root") else {}
-    return {
+    values = {
         "dbuser": section.get("ZM_DB_USER", "zmuser"),
         "dbpassword": section.get("ZM_DB_PASS", "zmpass"),
         "dbhost": section.get("ZM_DB_HOST", "localhost"),
@@ -100,6 +100,8 @@ def _read_zm_conf_full(conf_path: str = "/etc/zm") -> dict[str, str]:
         "webgroup": section.get("ZM_WEB_GROUP", "www-data"),
         "logpath": section.get("ZM_PATH_LOGS", "/var/log/zm"),
     }
+    # ZoneMinder's own parsers accept quoted values and drop the quotes.
+    return {k: v.strip("'\"") for k, v in values.items()}
 
 
 def _read_zm_db_log_config(
