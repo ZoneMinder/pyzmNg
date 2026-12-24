@@ -32,8 +32,8 @@ def main() -> None:
         dest="allow_cpu_fallback",
         action="store_false",
         help=(
-            "Fail a request instead of silently degrading to CPU when GPU "
-            "inference errors. Without this, a GPU model that hits a CUDA "
+            "Fail a request instead of silently degrading to CPU when the GPU "
+            "fails or OpenCV does not use it. Without this, a GPU model that hits a CUDA "
             "error keeps answering -- several times slower."
         ),
     )

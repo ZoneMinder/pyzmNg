@@ -39,13 +39,15 @@ class _GpuState:
     that would retry the GPU -- would go on claiming it runs on GPU.
     """
 
-    __slots__ = ("processor", "retry_at", "delay")
+    __slots__ = ("processor", "retry_at", "delay", "cpu_reason")
 
     def __init__(self, processor: str, delay: int) -> None:
         self.processor = processor
         # monotonic deadline after which the GPU is worth retrying;
         # None = not degraded, or degraded with no retry scheduled.
         self.retry_at: float | None = None
+        # OpenCV 5: why it ran the model on the CPU, once it was seen to
+        self.cpu_reason: str | None = None
         self.delay = delay
 
 
@@ -132,6 +134,9 @@ class YoloBase(PortalockerMixin, MLBackend):
         if self.net is None:
             self.load()
 
+        if self._gpu.cpu_reason and not self._config.allow_cpu_fallback:
+            raise RuntimeError(f"{self.name}: {self._gpu.cpu_reason}")
+
         Height, Width = image.shape[:2]
         logger.debug(
             "%s: detect extracted image dimensions as: %dw x %dh",
@@ -158,6 +163,8 @@ class YoloBase(PortalockerMixin, MLBackend):
                 class_ids, confidences, boxes = self._forward_and_parse(
                     blob, Width, Height, conf_threshold
                 )
+                if self.processor == "gpu" and not self._ran_on_gpu():
+                    self._report_cpu()
                 if self.processor == "gpu":
                     # A healthy run clears the escalating retry backoff, so the
                     # next transient fault is retried after the base delay.
@@ -283,6 +290,48 @@ class YoloBase(PortalockerMixin, MLBackend):
             reason,
             wait,
         )
+
+    def _ran_on_gpu(self) -> bool:
+        """Whether the last forward pass used CUDA.
+
+        OpenCV 4.x raises if it cannot.  OpenCV 5 runs the whole model on the
+        CPU instead, if it has no CUDA or if one layer has no CUDA code.  Then
+        no layer has the CUDA target.  Even on the GPU some do not have it:
+        convolutions never do, as OpenCV's CUDALegacyExec sets it and they have
+        their own class.  Checked with OpenCV 5.1.0 and 5.x of 2026-12.
+
+        An engine that lists no layers, such as OpenCV's ONNX Runtime one, does
+        not show it, so there this trusts the configuration.
+        """
+        if _cv2_version() < (5, 0, 0):
+            return True
+
+        import cv2
+
+        names = self.net.getLayerNames()
+        return not names or any(
+            self.net.getLayer(self.net.getLayerId(name)).preferableTarget
+            == cv2.dnn.DNN_TARGET_CUDA
+            for name in names
+        )
+
+    def _report_cpu(self) -> None:
+        """OpenCV ran the model on the CPU.  It would do so again: no GPU retry."""
+        import cv2
+
+        if cv2.dnn.getAvailableTargets(cv2.dnn.DNN_BACKEND_CUDA):
+            why = (
+                "it did not run this model with CUDA "
+                "(from OpenCV 5.1 on, OPENCV_LOG_LEVEL=INFO names the layer)"
+            )
+        else:
+            why = "it has no CUDA support or found no CUDA device"
+        reason = f"OpenCV {cv2.__version__} ran the model on the CPU (no layer reports the CUDA target): {why}"
+        self._gpu.cpu_reason = reason
+        self.processor = "cpu"
+        if not self._config.allow_cpu_fallback:
+            raise RuntimeError(f"{self.name}: {reason}")
+        logger.error("%s: %s", self.name, reason)
 
     def _maybe_restore_gpu(self) -> None:
         """Put the net back on CUDA once the fallback backoff has elapsed."""

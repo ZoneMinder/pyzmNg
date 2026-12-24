@@ -47,7 +47,8 @@ Requirements
   Darknet models (``.weights`` + ``.cfg``, i.e. YOLOv4/YOLOv3) additionally require OpenCV **4.4 or newer but
   below 5.0**: OpenCV 5.0 removed the Darknet importer. PyPI now serves OpenCV 5 wheels, so install it as
   ``pip install "opencv-contrib-python<5"`` if you use Darknet models. Prefer the ONNX models (YOLOv11,
-  YOLOv26) — they are more accurate, faster, and carry no upper OpenCV bound.
+  YOLOv26) — they are more accurate, faster, and carry no upper OpenCV bound
+  on the CPU. For the GPU, see :ref:`serve-gpu-fallback`.
 - A running ZoneMinder instance (for API features)
 - A MySQL driver for the features that read the ZM database directly
   (``pyzm[db]``, also part of ``[ml]`` and ``[full]``). See `Database access`_.
