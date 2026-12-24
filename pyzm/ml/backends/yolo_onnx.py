@@ -175,7 +175,9 @@ class YoloOnnx(YoloBase):
 
                 out_dims = model.graph.output[0].type.tensor_type.shape.dim
                 out_shape = [d.dim_value for d in out_dims]
-                if len(out_shape) == 3 and out_shape[2] == 6:
+                # OpenCV 5 runs the end-to-end step right, so always read the
+                # model's own output there, also when its shape is not fixed.
+                if _cv2_version() >= (5, 0, 0) or (len(out_shape) == 3 and out_shape[2] == 6):
                     self.is_native_e2e = True
                     logger.debug(
                         "%s: Native end-to-end model (YOLO26-style) detected, output shape=%s",
@@ -206,12 +208,7 @@ class YoloOnnx(YoloBase):
                         self.pre_nms_layer,
                     )
                 elif self.is_native_e2e:
-                    if self.pre_nms_layer:
-                        logger.debug(
-                            "%s: Pre-NMS fallback layer: %s",
-                            self.name,
-                            self.pre_nms_layer,
-                        )
+                    logger.debug("%s: Reading the end-to-end output", self.name)
                 elif self.pre_nms_layer:
                     logger.debug(
                         "%s: End2end ONNX detected, will read pre-NMS layer: %s",
@@ -349,7 +346,7 @@ class YoloOnnx(YoloBase):
         """Parse native end-to-end output (YOLO26-style).
 
         Output shape is (N, 6) with columns [x1, y1, x2, y2, conf, class_id].
-        Falls back to pre-NMS layer if OpenCV produces garbled output.
+        OpenCV 4.x can garble it; that gives no detections.
         """
         import numpy as np
 
@@ -364,36 +361,19 @@ class YoloOnnx(YoloBase):
 
         confs = output[:, 4]
 
-        # Garbled case 1: all confidences near-zero
-        if confs.max() < 0.01:
-            logger.debug(
-                "%s: Native e2e confidences near-zero (max=%.6f), "
-                "falling back to pre-NMS layer",
-                self.name,
-                confs.max(),
-            )
-            if self.pre_nms_layer:
-                self.is_native_e2e = False
-                return self._forward_and_parse(blob, 0, 0, conf_threshold)
-            logger.error("%s: No pre-NMS fallback available", self.name)
-            return [], [], []
-
-        # Garbled case 2: many detections with identical confidence
-        nonzero = confs[confs > 0.001]
-        if len(nonzero) > 10:
+        # OpenCV 4.x: all confidences near zero, or one value many times over.
+        # On OpenCV 5 the output is right, and near zero means an empty scene.
+        if _cv2_version() < (5, 0, 0):
+            nonzero = confs[confs > 0.001]
             unique_count = len(np.unique(np.round(nonzero, 4)))
-            if unique_count < max(3, len(nonzero) * 0.1):
-                logger.debug(
-                    "%s: Native e2e output looks garbled (%d unique conf values "
-                    "across %d detections), falling back to pre-NMS layer",
+            if confs.max() < 0.01 or (
+                len(nonzero) > 10 and unique_count < max(3, len(nonzero) * 0.1)
+            ):
+                logger.error(
+                    "%s: OpenCV 4.x garbled the end-to-end output, and the model has "
+                    "no pre-NMS layer to read instead",
                     self.name,
-                    unique_count,
-                    len(nonzero),
                 )
-                if self.pre_nms_layer:
-                    self.is_native_e2e = False
-                    return self._forward_and_parse(blob, 0, 0, conf_threshold)
-                logger.error("%s: No pre-NMS fallback available", self.name)
                 return [], [], []
 
         mask = output[:, 4] >= conf_threshold

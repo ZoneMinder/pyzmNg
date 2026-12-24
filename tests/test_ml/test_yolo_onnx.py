@@ -1,9 +1,7 @@
-"""Tests for YoloOnnx._parse_native_e2e garbled-output detection.
+"""Tests for how YoloOnnx reads end-to-end (YOLO26-style) models.
 
-Covers three scenarios:
-  1. Near-zero confidences  → falls back to pre-NMS layer
-  2. Identical confidences  → falls back to pre-NMS layer
-  3. Valid e2e output       → returns detections directly
+OpenCV 4.x reads the layer before the end-to-end step by name; its output of
+that step can be garbled.  OpenCV 5 reads the model's own output.
 
 Also covers metadata loading when the optional ``onnx`` package is missing.
 """
@@ -22,7 +20,7 @@ import pytest
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_yolo(*, pre_nms_layer: str | None = "pre_nms"):
+def _make_yolo():
     """Build a minimal YoloOnnx with the attrs _parse_native_e2e needs."""
     from pyzm.ml.backends.yolo_onnx import YoloOnnx
     from pyzm.models.config import ModelConfig
@@ -32,7 +30,7 @@ def _make_yolo(*, pre_nms_layer: str | None = "pre_nms"):
     obj._config = config
     obj.net = MagicMock()
     obj.is_native_e2e = True
-    obj.pre_nms_layer = pre_nms_layer
+    obj.pre_nms_layer = None
     obj._lb_scale = 1.0
     obj._lb_pad_w = 0
     obj._lb_pad_h = 0
@@ -58,54 +56,33 @@ def _e2e_output(confs, *, n_cols=6):
 # ---------------------------------------------------------------------------
 
 class TestParseNativeE2E:
-    """Unit tests for _parse_native_e2e garbled-output detection."""
+    """Unit tests for _parse_native_e2e."""
 
-    def test_near_zero_confs_falls_back(self):
-        """All confidences < 0.01 → should fall back to pre-NMS layer."""
+    @staticmethod
+    def _parse(yolo, cv2_ver, conf_threshold=0.1):
+        with patch("pyzm.ml.backends.yolo_onnx._cv2_version", return_value=cv2_ver):
+            return yolo._parse_native_e2e(MagicMock(), conf_threshold)
+
+    def test_opencv5_empty_frame_then_next_frame(self, caplog):
+        """An empty scene has only near-zero confidences.  That is a result,
+        and the next frame must still be read."""
         yolo = _make_yolo()
-        # 300 near-zero confidences (mimics garbled bird.jpg output)
-        confs = np.random.uniform(0.0, 0.001, size=300).tolist()
-        yolo.net.forward.return_value = _e2e_output(confs)
+        yolo.net.forward.side_effect = [
+            _e2e_output(np.linspace(0.0, 0.001, 300)), _e2e_output([0.95, 0.2])
+        ]
+        with caplog.at_level(logging.WARNING):
+            assert self._parse(yolo, (5, 1, 0), 0.3) == ([], [], [])
+            _, confs, _ = self._parse(yolo, (5, 1, 0), 0.3)
+        assert confs == pytest.approx([0.95])
+        assert not caplog.records
 
-        fallback_result = ([0], [0.9755], [[10, 10, 40, 40]])
-
-        blob = MagicMock()
-        with patch.object(yolo, '_forward_and_parse', return_value=fallback_result) as mock_fwd:
-            ids, scores, boxes = yolo._parse_native_e2e(blob, conf_threshold=0.3)
-
-        mock_fwd.assert_called_once_with(blob, 0, 0, 0.3)
-        assert yolo.is_native_e2e is False
-        assert ids == [0]
-        assert scores == [0.9755]
-
-    def test_near_zero_confs_no_pre_nms(self):
-        """Near-zero confs without pre_nms_layer → returns empty."""
-        yolo = _make_yolo(pre_nms_layer=None)
-        confs = np.random.uniform(0.0, 0.001, size=300).tolist()
-        yolo.net.forward.return_value = _e2e_output(confs)
-
-        ids, scores, boxes = yolo._parse_native_e2e(MagicMock(), conf_threshold=0.3)
-
-        assert ids == []
-        assert scores == []
-        assert boxes == []
-
-    def test_identical_confs_falls_back(self):
-        """Many detections with identical confidence → falls back (existing check)."""
+    @pytest.mark.parametrize("cv2_ver, found", [((4, 13, 0), 0), ((5, 1, 0), 300)])
+    def test_one_confidence_many_times_is_garbled_only_on_opencv4(self, cv2_ver, found, caplog):
         yolo = _make_yolo()
-        # 300 detections all with conf=0.1274 (garbled multiple.jpg pattern)
-        confs = [0.1274] * 300
-        yolo.net.forward.return_value = _e2e_output(confs)
-
-        fallback_result = ([0, 1], [0.85, 0.72], [[10, 10, 40, 40], [60, 60, 90, 90]])
-
-        blob = MagicMock()
-        with patch.object(yolo, '_forward_and_parse', return_value=fallback_result) as mock_fwd:
-            ids, scores, boxes = yolo._parse_native_e2e(blob, conf_threshold=0.3)
-
-        mock_fwd.assert_called_once_with(blob, 0, 0, 0.3)
-        assert yolo.is_native_e2e is False
-        assert ids == [0, 1]
+        yolo.net.forward.return_value = _e2e_output([0.1274] * 300)
+        ids, _, _ = self._parse(yolo, cv2_ver)
+        assert len(ids) == found
+        assert ("garbled" in caplog.text) == (found == 0)
 
     def test_valid_output_returns_detections(self):
         """Valid e2e output with diverse confidences → returns detections directly."""
@@ -120,20 +97,8 @@ class TestParseNativeE2E:
         assert scores == pytest.approx([0.95, 0.87, 0.72, 0.55], abs=1e-4)
         assert all(cid == 0 for cid in ids)
 
-    def test_valid_output_no_fallback(self):
-        """Valid output should NOT trigger fallback — _forward_and_parse not called."""
-        yolo = _make_yolo()
-        confs = [0.90, 0.80, 0.70]
-        yolo.net.forward.return_value = _e2e_output(confs)
 
-        with patch.object(yolo, '_forward_and_parse') as mock_fwd:
-            yolo._parse_native_e2e(MagicMock(), conf_threshold=0.3)
-
-        mock_fwd.assert_not_called()
-        assert yolo.is_native_e2e is True
-
-
-def _fake_yolo26_onnx(*, with_pre_nms: bool = True):
+def _fake_yolo26_onnx(*, with_pre_nms: bool = True, out_shape=(1, 300, 6)):
     """A stand-in ``onnx`` module whose load() returns a YOLO26-style graph."""
     from types import SimpleNamespace as NS
 
@@ -141,7 +106,7 @@ def _fake_yolo26_onnx(*, with_pre_nms: bool = True):
     if with_pre_nms:
         nodes += [NS(op_type="Transpose", name="/model.23/Transpose"),
                   NS(op_type="Split", name="/model.23/Split")]
-    dims = [NS(dim_value=v) for v in (1, 300, 6)]
+    dims = [NS(dim_value=v) for v in out_shape]
     model = NS(
         metadata_props=[NS(key="end2end", value="True"),
                         NS(key="names", value="{0: 'person', 1: 'car'}")],
@@ -175,8 +140,10 @@ class TestNativeE2EByOpenCVVersion:
         assert yolo.is_native_e2e is False
         assert yolo.pre_nms_layer == "onnx_node!/model.23/Transpose"
 
-    def test_opencv5_reads_native_output(self):
-        yolo = self._load((5, 0, 0))
+    @pytest.mark.parametrize("out_shape", [(1, 300, 6), (0, 300, 0)], ids=["fixed", "dynamic"])
+    def test_opencv5_reads_native_output(self, out_shape):
+        """A size the export left open reads as 0."""
+        yolo = self._load((5, 0, 0), out_shape=out_shape)
         assert yolo.is_native_e2e is True
 
     def test_opencv4_without_pre_nms_layer_keeps_native(self):
