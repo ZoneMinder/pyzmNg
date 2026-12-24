@@ -68,6 +68,9 @@ class YoloOnnx(YoloBase):
         self.is_end2end = False
         self.is_native_e2e = False
         self.pre_nms_layer: str | None = None
+        # The model without its end-to-end step, until OpenCV has read it
+        self._cut_model: bytes | None = None
+        self._metadata_error: Exception | None = None
         # Letterbox state (set per-detect call)
         self._lb_scale = 1.0
         self._lb_pad_w = 0
@@ -90,7 +93,9 @@ class YoloOnnx(YoloBase):
                 cv2.__version__,
             )
         logger.debug("%s: ONNX model detected, using readNetFromONNX", self.name)
-        self.net = cv2.dnn.readNetFromONNX(weights)
+        # The metadata decides which part of the model OpenCV gets.
+        self.populate_class_labels()
+        self.net = self._read_net()
         diff_time = f"{(_time.perf_counter() - _t0) * 1000:.2f} ms"
         logger.debug(
             "perf: processor:%s %s initialization (loading %s from disk) took: %s",
@@ -100,7 +105,6 @@ class YoloOnnx(YoloBase):
             diff_time,
         )
         self._setup_gpu(cv2_ver)
-        self.populate_class_labels()
 
     def populate_class_labels(self) -> None:
         onnx_classes = self._load_onnx_metadata()
@@ -116,6 +120,7 @@ class YoloOnnx(YoloBase):
                 return
             raise ValueError(
                 f"{self.name}: no labels provided and ONNX metadata extraction failed"
+                + (f": {self._metadata_error}" if self._metadata_error else "")
             )
         with open(labels_path, "r") as f:
             self.classes = [line.strip() for line in f.readlines()]
@@ -175,7 +180,9 @@ class YoloOnnx(YoloBase):
 
                 out_dims = model.graph.output[0].type.tensor_type.shape.dim
                 out_shape = [d.dim_value for d in out_dims]
-                if len(out_shape) == 3 and out_shape[2] == 6:
+                # OpenCV 5 runs the end-to-end step right, so always read the
+                # model's own output there, also when its shape is not fixed.
+                if _cv2_version() >= (5, 0, 0) or (len(out_shape) == 3 and out_shape[2] == 6):
                     self.is_native_e2e = True
                     logger.debug(
                         "%s: Native end-to-end model (YOLO26-style) detected, output shape=%s",
@@ -183,6 +190,7 @@ class YoloOnnx(YoloBase):
                         out_shape,
                     )
 
+                pre_nms_output = None
                 for i, node in enumerate(model.graph.node):
                     if (
                         node.op_type == "Transpose"
@@ -190,6 +198,10 @@ class YoloOnnx(YoloBase):
                         and model.graph.node[i + 1].op_type == "Split"
                     ):
                         self.pre_nms_layer = "onnx_node!" + node.name
+                        # Boxes and scores only: pose and segment models have
+                        # more columns, which would read as class scores.
+                        if len(model.graph.node[i + 1].output) == 2:
+                            pre_nms_output = node.output[0]
                         break
 
                 # OpenCV 4.x runs the YOLO26 TopK tail wrong: junk confidences,
@@ -206,12 +218,8 @@ class YoloOnnx(YoloBase):
                         self.pre_nms_layer,
                     )
                 elif self.is_native_e2e:
-                    if self.pre_nms_layer:
-                        logger.debug(
-                            "%s: Pre-NMS fallback layer: %s",
-                            self.name,
-                            self.pre_nms_layer,
-                        )
+                    if pre_nms_output:
+                        self._cut_model = self._cut_e2e_step(model, pre_nms_output)
                 elif self.pre_nms_layer:
                     logger.debug(
                         "%s: End2end ONNX detected, will read pre-NMS layer: %s",
@@ -234,7 +242,47 @@ class YoloOnnx(YoloBase):
                 return classes
         except Exception as e:
             logger.debug("%s: failed to load ONNX metadata: %s", self.name, e)
+            self._metadata_error = e
         return None
+
+    def _cut_e2e_step(self, model, pre_nms_output: str) -> bytes | None:
+        """Return the model without its end-to-end step.
+
+        The step only picks the 300 best candidates, which
+        :meth:`_forward_and_parse` can do itself.  OpenCV 5 has no CUDA code for
+        it (TopK, GatherElements), which puts the whole model on the CPU.
+        """
+        try:
+            from onnx import TensorProto, helper
+            from onnx.utils import Extractor
+
+            # The extractor needs the new output declared.
+            model.graph.value_info.append(
+                helper.make_tensor_value_info(pre_nms_output, TensorProto.FLOAT, [None] * 3)
+            )
+            inputs = [i.name for i in model.graph.input]
+            return Extractor(model).extract_model(inputs, [pre_nms_output]).SerializeToString()
+        except Exception as e:
+            logger.warning("%s: could not cut off the end-to-end step: %s", self.name, e)
+            return None
+
+    def _read_net(self):
+        """Give OpenCV the cut model, or the whole file if there is none."""
+        import cv2
+        import numpy as np
+
+        cut, self._cut_model = self._cut_model, None
+        if cut is not None:
+            try:
+                net = cv2.dnn.readNetFromONNX(np.frombuffer(cut, np.uint8))
+                # The candidates are now the output, so there is no layer to name.
+                self.is_native_e2e = False
+                self.pre_nms_layer = None
+                logger.debug("%s: loaded without its end-to-end step", self.name)
+                return net
+            except cv2.error as e:
+                logger.warning("%s: could not load the cut model: %s", self.name, e)
+        return cv2.dnn.readNetFromONNX(self._config.weights)
 
     # -- blob / letterbox -----------------------------------------------------
 
@@ -349,7 +397,7 @@ class YoloOnnx(YoloBase):
         """Parse native end-to-end output (YOLO26-style).
 
         Output shape is (N, 6) with columns [x1, y1, x2, y2, conf, class_id].
-        Falls back to pre-NMS layer if OpenCV produces garbled output.
+        OpenCV 4.x can garble it; that gives no detections.
         """
         import numpy as np
 
@@ -364,36 +412,19 @@ class YoloOnnx(YoloBase):
 
         confs = output[:, 4]
 
-        # Garbled case 1: all confidences near-zero
-        if confs.max() < 0.01:
-            logger.debug(
-                "%s: Native e2e confidences near-zero (max=%.6f), "
-                "falling back to pre-NMS layer",
-                self.name,
-                confs.max(),
-            )
-            if self.pre_nms_layer:
-                self.is_native_e2e = False
-                return self._forward_and_parse(blob, 0, 0, conf_threshold)
-            logger.error("%s: No pre-NMS fallback available", self.name)
-            return [], [], []
-
-        # Garbled case 2: many detections with identical confidence
-        nonzero = confs[confs > 0.001]
-        if len(nonzero) > 10:
+        # OpenCV 4.x: all confidences near zero, or one value many times over.
+        # On OpenCV 5 the output is right, and near zero means an empty scene.
+        if _cv2_version() < (5, 0, 0):
+            nonzero = confs[confs > 0.001]
             unique_count = len(np.unique(np.round(nonzero, 4)))
-            if unique_count < max(3, len(nonzero) * 0.1):
-                logger.debug(
-                    "%s: Native e2e output looks garbled (%d unique conf values "
-                    "across %d detections), falling back to pre-NMS layer",
+            if confs.max() < 0.01 or (
+                len(nonzero) > 10 and unique_count < max(3, len(nonzero) * 0.1)
+            ):
+                logger.error(
+                    "%s: OpenCV 4.x garbled the end-to-end output, and the model has "
+                    "no pre-NMS layer to read instead",
                     self.name,
-                    unique_count,
-                    len(nonzero),
                 )
-                if self.pre_nms_layer:
-                    self.is_native_e2e = False
-                    return self._forward_and_parse(blob, 0, 0, conf_threshold)
-                logger.error("%s: No pre-NMS fallback available", self.name)
                 return [], [], []
 
         mask = output[:, 4] >= conf_threshold

@@ -1,9 +1,7 @@
-"""Tests for YoloOnnx._parse_native_e2e garbled-output detection.
+"""Tests for how YoloOnnx reads end-to-end (YOLO26-style) models.
 
-Covers three scenarios:
-  1. Near-zero confidences  → falls back to pre-NMS layer
-  2. Identical confidences  → falls back to pre-NMS layer
-  3. Valid e2e output       → returns detections directly
+OpenCV 4.x reads the layer before the end-to-end step by name; its output of
+that step can be garbled.  OpenCV 5 reads the model's own output.
 
 Also covers metadata loading when the optional ``onnx`` package is missing.
 """
@@ -22,7 +20,7 @@ import pytest
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_yolo(*, pre_nms_layer: str | None = "pre_nms"):
+def _make_yolo():
     """Build a minimal YoloOnnx with the attrs _parse_native_e2e needs."""
     from pyzm.ml.backends.yolo_onnx import YoloOnnx
     from pyzm.models.config import ModelConfig
@@ -32,7 +30,7 @@ def _make_yolo(*, pre_nms_layer: str | None = "pre_nms"):
     obj._config = config
     obj.net = MagicMock()
     obj.is_native_e2e = True
-    obj.pre_nms_layer = pre_nms_layer
+    obj.pre_nms_layer = None
     obj._lb_scale = 1.0
     obj._lb_pad_w = 0
     obj._lb_pad_h = 0
@@ -58,54 +56,33 @@ def _e2e_output(confs, *, n_cols=6):
 # ---------------------------------------------------------------------------
 
 class TestParseNativeE2E:
-    """Unit tests for _parse_native_e2e garbled-output detection."""
+    """Unit tests for _parse_native_e2e."""
 
-    def test_near_zero_confs_falls_back(self):
-        """All confidences < 0.01 → should fall back to pre-NMS layer."""
+    @staticmethod
+    def _parse(yolo, cv2_ver, conf_threshold=0.1):
+        with patch("pyzm.ml.backends.yolo_onnx._cv2_version", return_value=cv2_ver):
+            return yolo._parse_native_e2e(MagicMock(), conf_threshold)
+
+    def test_opencv5_empty_frame_then_next_frame(self, caplog):
+        """An empty scene has only near-zero confidences.  That is a result,
+        and the next frame must still be read."""
         yolo = _make_yolo()
-        # 300 near-zero confidences (mimics garbled bird.jpg output)
-        confs = np.random.uniform(0.0, 0.001, size=300).tolist()
-        yolo.net.forward.return_value = _e2e_output(confs)
+        yolo.net.forward.side_effect = [
+            _e2e_output(np.linspace(0.0, 0.001, 300)), _e2e_output([0.95, 0.2])
+        ]
+        with caplog.at_level(logging.WARNING):
+            assert self._parse(yolo, (5, 1, 0), 0.3) == ([], [], [])
+            _, confs, _ = self._parse(yolo, (5, 1, 0), 0.3)
+        assert confs == pytest.approx([0.95])
+        assert not caplog.records
 
-        fallback_result = ([0], [0.9755], [[10, 10, 40, 40]])
-
-        blob = MagicMock()
-        with patch.object(yolo, '_forward_and_parse', return_value=fallback_result) as mock_fwd:
-            ids, scores, boxes = yolo._parse_native_e2e(blob, conf_threshold=0.3)
-
-        mock_fwd.assert_called_once_with(blob, 0, 0, 0.3)
-        assert yolo.is_native_e2e is False
-        assert ids == [0]
-        assert scores == [0.9755]
-
-    def test_near_zero_confs_no_pre_nms(self):
-        """Near-zero confs without pre_nms_layer → returns empty."""
-        yolo = _make_yolo(pre_nms_layer=None)
-        confs = np.random.uniform(0.0, 0.001, size=300).tolist()
-        yolo.net.forward.return_value = _e2e_output(confs)
-
-        ids, scores, boxes = yolo._parse_native_e2e(MagicMock(), conf_threshold=0.3)
-
-        assert ids == []
-        assert scores == []
-        assert boxes == []
-
-    def test_identical_confs_falls_back(self):
-        """Many detections with identical confidence → falls back (existing check)."""
+    @pytest.mark.parametrize("cv2_ver, found", [((4, 13, 0), 0), ((5, 1, 0), 300)])
+    def test_one_confidence_many_times_is_garbled_only_on_opencv4(self, cv2_ver, found, caplog):
         yolo = _make_yolo()
-        # 300 detections all with conf=0.1274 (garbled multiple.jpg pattern)
-        confs = [0.1274] * 300
-        yolo.net.forward.return_value = _e2e_output(confs)
-
-        fallback_result = ([0, 1], [0.85, 0.72], [[10, 10, 40, 40], [60, 60, 90, 90]])
-
-        blob = MagicMock()
-        with patch.object(yolo, '_forward_and_parse', return_value=fallback_result) as mock_fwd:
-            ids, scores, boxes = yolo._parse_native_e2e(blob, conf_threshold=0.3)
-
-        mock_fwd.assert_called_once_with(blob, 0, 0, 0.3)
-        assert yolo.is_native_e2e is False
-        assert ids == [0, 1]
+        yolo.net.forward.return_value = _e2e_output([0.1274] * 300)
+        ids, _, _ = self._parse(yolo, cv2_ver)
+        assert len(ids) == found
+        assert ("garbled" in caplog.text) == (found == 0)
 
     def test_valid_output_returns_detections(self):
         """Valid e2e output with diverse confidences → returns detections directly."""
@@ -120,28 +97,16 @@ class TestParseNativeE2E:
         assert scores == pytest.approx([0.95, 0.87, 0.72, 0.55], abs=1e-4)
         assert all(cid == 0 for cid in ids)
 
-    def test_valid_output_no_fallback(self):
-        """Valid output should NOT trigger fallback — _forward_and_parse not called."""
-        yolo = _make_yolo()
-        confs = [0.90, 0.80, 0.70]
-        yolo.net.forward.return_value = _e2e_output(confs)
 
-        with patch.object(yolo, '_forward_and_parse') as mock_fwd:
-            yolo._parse_native_e2e(MagicMock(), conf_threshold=0.3)
-
-        mock_fwd.assert_not_called()
-        assert yolo.is_native_e2e is True
-
-
-def _fake_yolo26_onnx(*, with_pre_nms: bool = True):
+def _fake_yolo26_onnx(*, with_pre_nms: bool = True, out_shape=(1, 300, 6)):
     """A stand-in ``onnx`` module whose load() returns a YOLO26-style graph."""
     from types import SimpleNamespace as NS
 
     nodes = [NS(op_type="Conv", name="/model.0/Conv")]
     if with_pre_nms:
-        nodes += [NS(op_type="Transpose", name="/model.23/Transpose"),
-                  NS(op_type="Split", name="/model.23/Split")]
-    dims = [NS(dim_value=v) for v in (1, 300, 6)]
+        nodes += [NS(op_type="Transpose", name="/model.23/Transpose", output=["raw"]),
+                  NS(op_type="Split", name="/model.23/Split", output=["box", "cls"])]
+    dims = [NS(dim_value=v) for v in out_shape]
     model = NS(
         metadata_props=[NS(key="end2end", value="True"),
                         NS(key="names", value="{0: 'person', 1: 'car'}")],
@@ -175,8 +140,10 @@ class TestNativeE2EByOpenCVVersion:
         assert yolo.is_native_e2e is False
         assert yolo.pre_nms_layer == "onnx_node!/model.23/Transpose"
 
-    def test_opencv5_reads_native_output(self):
-        yolo = self._load((5, 0, 0))
+    @pytest.mark.parametrize("out_shape", [(1, 300, 6), (0, 300, 0)], ids=["fixed", "dynamic"])
+    def test_opencv5_reads_native_output(self, out_shape):
+        """A size the export left open reads as 0."""
+        yolo = self._load((5, 0, 0), out_shape=out_shape)
         assert yolo.is_native_e2e is True
 
     def test_opencv4_without_pre_nms_layer_keeps_native(self):
@@ -184,6 +151,127 @@ class TestNativeE2EByOpenCVVersion:
         yolo = self._load((4, 13, 0), with_pre_nms=False)
         assert yolo.is_native_e2e is True
         assert yolo.pre_nms_layer is None
+
+
+def _save_tiny26(path, *, columns=6, extra=False):
+    """A real ONNX file shaped like YOLO26: candidates, then a step that reorders
+    them.  2 classes, 8 candidates: input (1, 6, 8), candidates (1, 8, 6).
+    ``columns`` is the declared width of the output, None for an open one.
+    ``extra`` splits off a third part, as a pose model does with its keypoints.
+    """
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    parts, sizes = (["box", "cls", "kpt"], [4, 1, 1]) if extra else (["box", "cls"], [4, 2])
+    nodes = [
+        helper.make_node("Transpose", ["images"], ["raw"], name="/t", perm=[0, 2, 1]),
+        helper.make_node("Split", ["raw", "sizes"], parts, name="/s", axis=2),
+        helper.make_node("Concat", ["cls", "box"], ["output0"], name="/c", axis=2),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "tiny26",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 6, 8])],
+        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 8, columns])],
+        [numpy_helper.from_array(np.array(sizes, dtype=np.int64), "sizes")],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=8)
+    helper.set_model_props(model, {"names": "{0: 'dog', 1: 'person'}", "end2end": "True"})
+    onnx.save(model, str(path))
+
+
+# One dog, corners (10, 20) to (30, 60), in the first of the 8 candidates.
+DOG = np.zeros((1, 6, 8), dtype=np.float32)
+DOG[0, :, 0] = [10, 20, 30, 60, 0.9, 0.1]
+
+
+class TestE2EStepIsCut:
+    """On OpenCV 5 pyzm loads YOLO26 without its last step, which has no CUDA code."""
+
+    @staticmethod
+    def _load(tmp_path, cv2_ver, **kw):
+        pytest.importorskip("cv2")
+        pytest.importorskip("onnx")
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+        from pyzm.models.config import ModelConfig
+
+        weights = tmp_path / "tiny26.onnx"
+        _save_tiny26(weights, **kw)
+        yolo = YoloOnnx(ModelConfig(name="tiny26", weights=str(weights), disable_locks=True))
+        with patch("pyzm.ml.backends.yolo_onnx._cv2_version", return_value=cv2_ver):
+            yolo._load_model()
+        assert yolo.classes == ["dog", "person"]
+        return yolo
+
+    def test_reads_the_candidates(self, tmp_path):
+        yolo = self._load(tmp_path, (5, 1, 0))
+
+        # An empty frame first: it must not change how the next one is read.
+        assert yolo._forward_and_parse(np.zeros_like(DOG), 0, 0, 0.3) == ([], [], [])
+        ids, confs, boxes = yolo._forward_and_parse(DOG, 0, 0, 0.3)
+
+        assert ids == [0]
+        assert confs == pytest.approx([0.9])
+        assert boxes[0] == pytest.approx([10, 20, 20, 40])
+
+    def test_gpu_is_set_on_the_cut_net(self, tmp_path):
+        """The cut loads a new net; a backend set on the old one would be lost."""
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+
+        nets = []
+        with patch.object(YoloOnnx, "_setup_gpu", lambda self, _ver: nets.append(self.net)):
+            yolo = self._load(tmp_path, (5, 1, 0))
+        assert nets == [yolo.net]
+
+    def test_opencv4_reads_the_layer_by_name(self, tmp_path):
+        """4.x keeps its own way, and loads the file as it is.  Refs #95"""
+        pytest.importorskip("onnx")
+        with patch("onnx.utils.Extractor") as cut:
+            yolo = self._load(tmp_path, (4, 14, 0))
+        assert not cut.called
+        assert yolo.pre_nms_layer == "onnx_node!/t"
+        assert yolo.is_native_e2e is False
+
+    @pytest.mark.parametrize("columns", [6, None])
+    def test_failed_cut_reads_the_whole_model_on_opencv5(self, tmp_path, columns):
+        """Also when the export leaves the output's width open: that step's rows
+        read as candidates would turn class ids into confidences."""
+        pytest.importorskip("onnx")
+        with patch("onnx.utils.Extractor", side_effect=ValueError("bad graph")):
+            yolo = self._load(tmp_path, (5, 1, 0), columns=columns)
+        assert yolo.is_native_e2e is True
+
+    def test_model_with_extra_columns_is_not_cut(self, tmp_path):
+        pytest.importorskip("onnx")
+        with patch("onnx.utils.Extractor") as cut:
+            yolo = self._load(tmp_path, (5, 1, 0), extra=True, columns=5)
+        assert not cut.called
+        assert yolo.is_native_e2e is True
+
+    def test_unreadable_file_says_why(self, tmp_path):
+        """The metadata is now read before OpenCV opens the file."""
+        pytest.importorskip("cv2")
+        pytest.importorskip("onnx")
+        from pyzm.ml.backends.yolo_onnx import YoloOnnx
+        from pyzm.models.config import ModelConfig
+
+        yolo = YoloOnnx(ModelConfig(name="x", weights=str(tmp_path / "gone.onnx"), disable_locks=True))
+        with pytest.raises(ValueError, match="No such file"):
+            yolo._load_model()
+
+    def test_cut_model_opencv_cannot_read_falls_back_to_the_file(self, tmp_path, caplog):
+        cv2 = pytest.importorskip("cv2")
+        read = cv2.dnn.readNetFromONNX
+
+        def only_files(model):
+            if not isinstance(model, str):
+                raise cv2.error("cannot read it")
+            return read(model)
+
+        with patch("cv2.dnn.readNetFromONNX", only_files), caplog.at_level(logging.WARNING):
+            yolo = self._load(tmp_path, (5, 1, 0))
+        assert "cannot read it" in caplog.text
+        assert yolo.is_native_e2e is True
 
 
 class TestMissingOnnxPackage:
