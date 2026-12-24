@@ -47,6 +47,7 @@ _WEIGHTS_REQUIRED_FRAMEWORKS = frozenset({
     ModelFramework.OPENCV,
     ModelFramework.CORAL,
     ModelFramework.FACE_TPU,
+    ModelFramework.SPECIESNET,
 })
 
 
@@ -117,6 +118,10 @@ def _create_backend(model_config: ModelConfig) -> MLBackend:
         from pyzm.ml.backends.birdnet import BirdnetBackend
         return BirdnetBackend(model_config)
 
+    if fw == ModelFramework.SPECIESNET:
+        from pyzm.ml.backends.speciesnet import SpeciesNetBackend
+        return SpeciesNetBackend(model_config)
+
     raise ValueError(f"Unknown model framework: {fw}")
 
 
@@ -131,6 +136,7 @@ REMOTE_CAPABLE_FRAMEWORKS = frozenset({
     ModelFramework.CORAL,
     ModelFramework.FACE_DLIB,
     ModelFramework.FACE_TPU,
+    ModelFramework.SPECIESNET,
 })
 
 

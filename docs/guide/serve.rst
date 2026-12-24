@@ -283,6 +283,8 @@ declaration instead.
 The framework is inferred from the file extension:
 
 - ``.onnx`` -- OpenCV DNN (ONNX runtime)
+- ``speciesnet.onnx`` -- SpeciesNet, together with the ``megadetector.onnx`` next to
+  it, which is then not listed as a model of its own
 - ``.weights`` -- OpenCV DNN (Darknet format, also needs a ``.cfg`` file)
 - ``.tflite`` -- Coral Edge TPU runtime (processor forced to ``tpu``)
 

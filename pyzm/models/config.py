@@ -48,6 +48,7 @@ class ModelFramework(str, Enum):
     VIRELAI = "virelai"
     HOG = "hog"
     BIRDNET = "birdnet"
+    SPECIESNET = "speciesnet"
 
 
 class Processor(str, Enum):

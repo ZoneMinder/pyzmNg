@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyzm.ml.backends.speciesnet import CLASSIFIER_FILE, DETECTOR_FILE
 from pyzm.ml.pipeline import ModelPipeline
 from pyzm.models.config import (
     DetectorConfig,
@@ -56,6 +57,19 @@ _WEIGHT_EXTS = {".weights", ".onnx", ".tflite"}
 _LABEL_EXTS = {".names", ".txt", ".labels"}
 
 
+def _weight_files(directory: Path) -> list[Path]:
+    """Return the model weight files in *directory*, one per model.
+
+    SpeciesNet is two of them.  Its classifier stands for both and comes first,
+    so that the directory's name means SpeciesNet.
+    """
+    files = [f for f in sorted(directory.iterdir()) if f.is_file() and f.suffix.lower() in _WEIGHT_EXTS]
+    if any(f.name == CLASSIFIER_FILE for f in files):
+        files = [f for f in files if f.name != DETECTOR_FILE]
+        files.sort(key=lambda f: f.name != CLASSIFIER_FILE)
+    return files
+
+
 def _find_file(directory: Path, ext: str) -> Path | None:
     """Return the first file in *directory* matching the extension."""
     for f in sorted(directory.iterdir()):
@@ -81,6 +95,16 @@ def _model_config_from_file(
     """Build a ModelConfig from a discovered weights file."""
     suffix = weights_path.suffix.lower()
     name = weights_path.stem
+
+    if weights_path.name == CLASSIFIER_FILE:
+        # Its detector and species list are found next to it.
+        return ModelConfig(
+            name=name,
+            type=ModelType.OBJECT,
+            framework=ModelFramework.SPECIESNET,
+            processor=processor,
+            weights=str(weights_path),
+        )
 
     if suffix == ".onnx":
         return ModelConfig(
@@ -130,11 +154,10 @@ def _discover_models(
     for entry in sorted(base_path.iterdir()):
         if not entry.is_dir():
             continue
-        for f in sorted(entry.iterdir()):
-            if f.is_file() and f.suffix.lower() in _WEIGHT_EXTS:
-                mc = _model_config_from_file(f, entry, processor)
-                logger.debug("Discovered model: %s (%s)", mc.name, f)
-                models.append(mc)
+        for f in _weight_files(entry):
+            mc = _model_config_from_file(f, entry, processor)
+            logger.debug("Discovered model: %s (%s)", mc.name, f)
+            models.append(mc)
 
     if not models:
         logger.warning("No models found in %s", base_path)
@@ -187,9 +210,8 @@ def _resolve_model_spec(
     # 1. Direct directory match: e.g. "yolo11" -> base_path/yolo11/
     candidate_dir = base_path / name
     if candidate_dir.is_dir():
-        for f in sorted(candidate_dir.iterdir()):
-            if f.is_file() and f.suffix.lower() in _WEIGHT_EXTS:
-                return _model_config_from_file(f, candidate_dir, processor)
+        for f in _weight_files(candidate_dir):
+            return _model_config_from_file(f, candidate_dir, processor)
 
     # 2. File stem match across all subdirs: e.g. "yolo26s" -> ultralytics/yolo26s.onnx
     if base_path.is_dir():
