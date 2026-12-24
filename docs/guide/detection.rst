@@ -219,6 +219,71 @@ Audio detections have ``detection_type="audio"`` and a dummy bounding box
 (``BBox(0, 0, 1, 1)``) since audio has no spatial location.
 
 
+Wildlife (SpeciesNet)
+~~~~~~~~~~~~~~~~~~~~~
+
+The YOLO models know ten animals, and no deer, raccoon, fox or coyote.  The
+``speciesnet`` framework names those.  It runs two models with OpenCV, on the
+CPU or the GPU: MegaDetector finds the animals, and the classifier of Google's
+`SpeciesNet <https://github.com/google/cameratrapai>`__ names each one.
+
+pyzm does not ship the models.  ``scripts/export_speciesnet.py`` in the pyzmNg
+repository downloads the originals and converts them.  It needs PyTorch, so run
+it in its own virtualenv, on any machine; its docstring lists the commands.  The
+results belong in one directory::
+
+   /var/lib/zmeventnotification/models/speciesnet/
+       megadetector.onnx   a MegaDetector exported to ONNX, YOLO11 type
+       speciesnet.onnx     the classifier, its class names in the metadata
+       species.txt         optional, the species list
+
+Run it next to the usual object model, with the ``union`` strategy.  The default
+stops at the first model that finds something:
+
+.. code-block:: yaml
+
+   ml_sequence:
+     object:
+       general:
+         pattern: "^(person|car|dog|cat|animal|deer|raccoon|coyote)$"
+         same_model_sequence_strategy: union
+       sequence:
+         - name: YOLO ONNX
+           object_framework: opencv
+           object_weights: /path/to/yolo26s.onnx
+           object_processor: gpu
+         - name: SpeciesNet
+           object_framework: speciesnet
+           object_weights: /var/lib/zmeventnotification/models/speciesnet/speciesnet.onnx
+           object_min_confidence: 0.4
+           object_processor: gpu
+
+``union`` keeps what both models find, so an animal can have two labels: YOLO may
+call a coyote ``dog`` or ``cat``, and that label stays next to ``coyote``.
+
+``pyzm.serve`` loads the directory by its name: ``--models "SpeciesNet=speciesnet"``.
+
+* ``object_min_confidence`` is how sure the detector must be that there is an
+  animal, ``species_min_confidence`` (default 0.6) how sure the classifier must
+  be of its name.  Below that, and for a species that is not on the list, the
+  label is ``animal``.
+* With ``pyzm.serve`` only ``object_min_confidence`` comes from the client.  The
+  species list and ``species_min_confidence`` are the server's.
+* ``object_config`` and ``object_labels`` point to another detector or species
+  list.
+
+The species list has one label per line, and after a colon the names it stands
+for.  The first line that matches wins.  A name is a class, order, family, genus,
+species or common name, spelled as SpeciesNet does::
+
+   groundhog: marmota
+   squirrel: sciuridae
+   fox: vulpes, urocyon
+   raccoon: procyon
+
+Without a list pyzm uses one for North America, plus kangaroos
+(``pyzm.ml.backends.speciesnet.DEFAULT_SPECIES``).
+
 Loading from YAML config
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -657,6 +722,9 @@ All backends implement the ``MLBackend`` interface (``load()``,
    * - BirdnetBackend
      - ``birdnet``
      - Audio bird species identification (6500+ species) via ``birdnet-analyzer``
+   * - SpeciesNetBackend
+     - ``speciesnet``
+     - Finds wild animals and names the species, see `Wildlife (SpeciesNet)`_
 
 The YOLO backend is selected automatically based on the weights file extension:
 ``.onnx`` files use ``YoloOnnx`` (with letterboxing, end-to-end model support,
