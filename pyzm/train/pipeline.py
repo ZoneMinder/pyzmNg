@@ -110,6 +110,13 @@ def run_pipeline(
     ds.init_project()
     store = VerificationStore(project_dir)
 
+    already = len(ds.staged_images())
+    if already:
+        print(f"  Reusing project {name!r}: it already has {already} images. "
+              "Images already in it are not imported again, but images "
+              "removed from the dataset stay in the project; delete "
+              f"{project_dir} to start fresh.")
+
     print("Importing dataset...")
     img_count, det_count = import_local_dataset(
         ds, store, splits, names_map,
@@ -236,6 +243,7 @@ def run_correct_pipeline(
         processor=processor,
         min_confidence=min_confidence,
         progress_callback=_print_detect_progress,
+        skip_reviewed=False,
     )
     print(f"  {img_count} images, {det_count} detections")
 

@@ -207,6 +207,57 @@ class TestRunPipeline:
         train_call = trainer_inst.train.call_args
         assert train_call.kwargs["batch"] == 16
 
+    def test_rerun_on_existing_project_does_not_duplicate_images(
+        self, tmp_path, mock_trainer, capsys,
+    ):
+        """Re-running with the same --project-name (e.g. after a CUDA out of
+        memory error) must not stage every image again as ``_1``: the copies
+        doubled the dataset and put the same image in both train and val.
+        Refs #116"""
+        dataset_path = _make_yolo_folder(tmp_path)
+        workspace = tmp_path / "workspace"
+
+        run_pipeline(dataset_path, project_name="p", workspace_dir=workspace)
+        capsys.readouterr()
+        run_pipeline(dataset_path, project_name="p", workspace_dir=workspace)
+
+        project_dir = workspace / "p"
+        staged = sorted(p.name for p in (project_dir / "images" / "all").iterdir())
+        assert staged == ["img000.jpg", "img001.jpg", "img002.jpg"]
+        split = [p.name for d in ("train", "val") for p in (project_dir / "images" / d).iterdir()]
+        assert sorted(split) == staged
+        assert "Reusing project 'p': it already has 3 images" in capsys.readouterr().out
+
+    def test_rerun_after_dataset_changes(self, tmp_path, mock_trainer, capsys):
+        """Re-running on an existing project after the dataset grew and one
+        image was replaced: unchanged images are reused, new names are added
+        as they are, and the image whose bytes changed is a different image,
+        so it is added with a ``_1`` suffix.  Refs #116"""
+        dataset_path = _make_yolo_folder(tmp_path)
+        workspace = tmp_path / "workspace"
+        run_pipeline(dataset_path, project_name="p", workspace_dir=workspace)
+
+        img_dir = dataset_path / "images"
+        lbl_dir = dataset_path / "labels"
+        for i in (3, 4):  # two new images
+            Image.new("RGB", (100, 100), "blue").save(str(img_dir / f"img{i:03d}.jpg"))
+            (lbl_dir / f"img{i:03d}.txt").write_text("1 0.5 0.5 0.2 0.2\n")
+        # same name, different picture
+        Image.new("RGB", (100, 100), "green").save(str(img_dir / "img001.jpg"))
+        capsys.readouterr()
+
+        run_pipeline(dataset_path, project_name="p", workspace_dir=workspace)
+
+        project_dir = workspace / "p"
+        staged = sorted(p.name for p in (project_dir / "images" / "all").iterdir())
+        assert staged == [
+            "img000.jpg", "img001.jpg", "img001_1.jpg",
+            "img002.jpg", "img003.jpg", "img004.jpg",
+        ]
+        split = [p.name for d in ("train", "val") for p in (project_dir / "images" / d).iterdir()]
+        assert sorted(split) == staged
+        assert "it already has 3 images" in capsys.readouterr().out
+
     def test_project_name_defaults_to_folder_name(self, tmp_path, mock_trainer):
         """When project_name is None, uses the dataset folder name."""
         dataset_path = _make_yolo_folder(tmp_path)
@@ -327,6 +378,17 @@ class TestRunCorrectPipeline:
 
         assert result.final_mAP50 == pytest.approx(0.75)
         trainer_inst.export_onnx.assert_called_once()
+
+    def test_rerun_detects_every_image_again(self, tmp_path, mock_correct_trainer):
+        """run_correct_pipeline approves every detection itself, so on a
+        rerun every image looks reviewed: it must not skip them, or it
+        would detect nothing.  Refs #116"""
+        folder = _make_raw_folder(tmp_path)
+        with patch("pyzm.train.pipeline.import_correct_model",
+                   return_value=(0, 0)) as imp:
+            with pytest.raises(ValueError):
+                run_correct_pipeline(folder, workspace_dir=tmp_path / "ws")
+        assert imp.call_args.kwargs["skip_reviewed"] is False
 
     def test_creates_project_directory(self, tmp_path, mock_correct_trainer):
         """Pipeline creates project directory."""

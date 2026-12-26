@@ -126,6 +126,66 @@ class TestYOLODataset:
         dest = dataset.add_image(dup, [])
         assert "_1" in dest.stem
 
+    def test_reimporting_same_image_reuses_it(self, dataset: YOLODataset, sample_images: list[Path]):
+        """Re-running pyzm.train on an existing project imports every image
+        again from the source dataset.  A byte-identical image is the same
+        image: it must not be staged a second time as ``_1``.  Refs #116"""
+        first = dataset.add_image(sample_images[0], [])
+        # A separate copy with the same bytes, as a second import sees it
+        again_dir = sample_images[0].parent.parent / "again"
+        again_dir.mkdir()
+        again = again_dir / sample_images[0].name
+        again.write_bytes(sample_images[0].read_bytes())
+
+        dest = dataset.add_image(again, [Annotation(class_id=1, cx=0.5, cy=0.5, w=0.2, h=0.2)])
+
+        assert dest == first
+        assert [p.name for p in dataset.staged_images()] == [sample_images[0].name]
+        # The label follows the latest import
+        assert dataset.annotations_for(dest.name)[0].class_id == 1
+
+    def test_reimport_still_suffixes_a_different_image(self, dataset: YOLODataset, sample_images: list[Path]):
+        """Content matching must not merge a different image that only
+        shares the name, nor reuse a ``_1`` that holds other bytes."""
+        dataset.add_image(sample_images[0], [])
+        other_dir = sample_images[0].parent.parent / "other"
+        other_dir.mkdir()
+        dup = other_dir / sample_images[0].name
+        dup.write_bytes(b"\xff\xd8\xff\xe0" + b"\x01" * 50)
+
+        first_dup = dataset.add_image(dup, [])
+        second_dup = dataset.add_image(dup, [])
+
+        assert first_dup.stem.endswith("_1")
+        assert second_dup == first_dup
+        assert len(dataset.staged_images()) == 2
+
+        # With both the plain name and _1 taken, the original is still
+        # reused and a third different image goes to _2
+        assert dataset.add_image(sample_images[0], []).name == sample_images[0].name
+        third = other_dir / "third" / sample_images[0].name
+        third.parent.mkdir()
+        third.write_bytes(b"\xff\xd8\xff\xe0" + b"\x02" * 50)
+        assert dataset.add_image(third, []).stem.endswith("_2")
+        assert len(dataset.staged_images()) == 3
+
+    def test_add_image_none_keeps_an_existing_label(self, dataset: YOLODataset, sample_images: list[Path]):
+        """UI imports pass ``None``: importing a staged image again must not
+        erase the boxes the user drew on it.  Refs #116"""
+        box = Annotation(class_id=1, cx=0.5, cy=0.5, w=0.2, h=0.2)
+        first = dataset.add_image(sample_images[0], [box])
+        again_dir = sample_images[0].parent.parent / "again_none"
+        again_dir.mkdir()
+        again = again_dir / sample_images[0].name
+        again.write_bytes(sample_images[0].read_bytes())
+
+        assert dataset.add_image(again, None) == first
+        assert dataset.annotations_for(first.name) == [box]
+
+        # A newly staged image still gets an (empty) label file
+        new = dataset.add_image(sample_images[1], None)
+        assert (dataset._labels_dir / f"{new.stem}.txt").read_text() == ""
+
     def test_add_image_no_annotations(self, dataset: YOLODataset, sample_images: list[Path]):
         dest = dataset.add_image(sample_images[0], [])
         label = dataset._labels_dir / f"{dest.stem}.txt"

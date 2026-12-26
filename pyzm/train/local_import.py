@@ -160,12 +160,18 @@ def import_correct_model(
     min_confidence: float = 0.3,
     max_images: int = 0,
     progress_callback: Callable[[int, int], None] | None = None,
+    skip_reviewed: bool = True,
 ) -> tuple[int, int]:
     """Import images from *folder* and run detection on each one.
 
     Unlike :func:`import_raw_images`, detections are stored as PENDING
     immediately at import time so the user can correct them in the Review
     phase without having to trigger auto-detect per image.
+
+    With *skip_reviewed* (the default), an image already in the project
+    that the user has reviewed is left as it is instead of being detected
+    and reset to pending again.  :func:`run_correct_pipeline` turns it off:
+    it approves every detection itself, so a rerun would skip everything.
 
     Returns ``(image_count, detection_count)``.
     """
@@ -182,7 +188,11 @@ def import_correct_model(
     total = len(all_images)
 
     for i, img_path in enumerate(all_images):
-        dest = ds.add_image(img_path, [])
+        dest = ds.add_image(img_path, None)
+        if skip_reviewed and store.is_reviewed(dest.name):
+            if progress_callback:
+                progress_callback(i + 1, total, dest.name, "already reviewed, kept")
+            continue
         img_count += 1
 
         detections = auto_detect_image(
@@ -679,14 +689,15 @@ def import_raw_images(
     total = len(all_images)
 
     for i, img_path in enumerate(all_images):
-        dest = ds.add_image(img_path, [])
-        img_count += 1
-
-        store.set(ImageVerification(
-            image_name=dest.name,
-            detections=[],
-            fully_reviewed=False,
-        ))
+        dest = ds.add_image(img_path, None)
+        # Importing an image the user has reviewed again keeps the review
+        if not store.is_reviewed(dest.name):
+            img_count += 1
+            store.set(ImageVerification(
+                image_name=dest.name,
+                detections=[],
+                fully_reviewed=False,
+            ))
         if progress_callback:
             progress_callback(i + 1, total)
 
@@ -1061,7 +1072,10 @@ def _correct_upload_panel(
     for i, f in enumerate(uploaded):
         tmp = Path(tempfile.mkdtemp()) / f.name
         tmp.write_bytes(f.read())
-        destinations.append(ds.add_image(tmp, []))
+        dest = ds.add_image(tmp, None)
+        # Uploading a reviewed image again must not reset its review
+        if not store.is_reviewed(dest.name):
+            destinations.append(dest)
         import_bar.progress((i + 1) / len(uploaded), text=f"Importing {i + 1}/{len(uploaded)}")
     import_bar.empty()
 

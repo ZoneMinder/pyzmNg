@@ -135,7 +135,11 @@ CLI options (shared by headless and ``--correct`` modes):
    ONNX export path. Default: auto in project dir.
 
 ``--project-name``
-   Project name. Default: derived from dataset folder name.
+   Project name. Default: derived from dataset folder name. Running again
+   with the name of an existing project reuses it: images already in it
+   are matched by content and not imported twice, but images you removed
+   from the dataset stay in the project. Use a new name, or delete
+   ``~/.pyzm/training/<project-name>/``, to start from a clean project.
 
 ``--device``
    ``auto``, ``cpu``, ``cuda:0``, etc. Default: ``auto``

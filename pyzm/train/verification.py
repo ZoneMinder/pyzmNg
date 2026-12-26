@@ -209,6 +209,18 @@ class VerificationStore:
     def set(self, iv: ImageVerification) -> None:
         self._data[iv.image_name] = iv
 
+    def is_reviewed(self, image_name: str) -> bool:
+        """True when the user has worked on *image_name*: it is marked
+        reviewed, or a detection is no longer pending.  Imports that only
+        stage images skip these, so importing a reviewed image again does
+        not erase its boxes.  Refs #116
+        """
+        iv = self._data.get(image_name)
+        return iv is not None and (
+            iv.fully_reviewed
+            or any(d.status != DetectionStatus.PENDING for d in iv.detections)
+        )
+
     def remove(self, image_name: str) -> None:
         """Remove an image from the store."""
         self._data.pop(image_name, None)

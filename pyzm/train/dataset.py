@@ -16,6 +16,7 @@ Directory layout::
 
 from __future__ import annotations
 
+import filecmp
 import json
 import logging
 import os
@@ -88,6 +89,14 @@ class QualityReport:
     unannotated_images: int = 0
     per_class: dict[str, int] = field(default_factory=dict)
     warnings: list[QualityWarning] = field(default_factory=list)
+
+
+def _same_image(a: Path, b: Path) -> bool:
+    """True when *a* and *b* are the same file or hold identical bytes."""
+    try:
+        return a.samefile(b) or filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
 
 
 def _link_or_copy(src: Path, dst: Path) -> None:
@@ -194,33 +203,41 @@ class YOLODataset:
     def add_image(
         self,
         image_path: Path,
-        annotations: list[Annotation],
+        annotations: list[Annotation] | None,
     ) -> Path:
         """Copy *image_path* into the staging area and write its label file.
+
+        With *annotations* set to ``None`` the label of an image that is
+        already staged is left as it is, so re-importing a reviewed image
+        keeps its boxes; a newly staged image gets an empty label.
 
         Returns the destination image path.
         """
         image_path = Path(image_path)
         dest = self._images_dir / image_path.name
 
-        # Avoid overwriting — append a counter if name collides
-        if dest.exists() and not dest.samefile(image_path):
-            stem = image_path.stem
-            suffix = image_path.suffix
-            counter = 1
-            while dest.exists():
-                dest = self._images_dir / f"{stem}_{counter}{suffix}"
-                counter += 1
+        # A different image with the same name gets a counter suffix, so
+        # neither overwrites the other.  An image whose bytes match one
+        # already staged is the same image imported again (re-running
+        # pyzm.train on an existing project), so reuse it: a second copy
+        # would be trained on twice and could land in both train and val.
+        # Refs #116
+        stem, suffix = image_path.stem, image_path.suffix
+        counter = 1
+        while dest.exists() and not _same_image(dest, image_path):
+            dest = self._images_dir / f"{stem}_{counter}{suffix}"
+            counter += 1
 
         if not dest.exists():
             shutil.copy2(image_path, dest)
 
         label_path = self._labels_dir / f"{dest.stem}.txt"
-        label_path.write_text(
-            "\n".join(a.to_yolo_line() for a in annotations) + "\n"
-            if annotations
-            else ""
-        )
+        if annotations is not None or not label_path.exists():
+            label_path.write_text(
+                "\n".join(a.to_yolo_line() for a in annotations) + "\n"
+                if annotations
+                else ""
+            )
         self._staged_cache = None  # invalidate cache
         return dest
 
