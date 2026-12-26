@@ -379,6 +379,17 @@ class TestRunCorrectPipeline:
         assert result.final_mAP50 == pytest.approx(0.75)
         trainer_inst.export_onnx.assert_called_once()
 
+    def test_rerun_detects_every_image_again(self, tmp_path, mock_correct_trainer):
+        """run_correct_pipeline approves every detection itself, so on a
+        rerun every image looks reviewed: it must not skip them, or it
+        would detect nothing.  Refs #116"""
+        folder = _make_raw_folder(tmp_path)
+        with patch("pyzm.train.pipeline.import_correct_model",
+                   return_value=(0, 0)) as imp:
+            with pytest.raises(ValueError):
+                run_correct_pipeline(folder, workspace_dir=tmp_path / "ws")
+        assert imp.call_args.kwargs["skip_reviewed"] is False
+
     def test_creates_project_directory(self, tmp_path, mock_correct_trainer):
         """Pipeline creates project directory."""
         folder = _make_raw_folder(tmp_path)

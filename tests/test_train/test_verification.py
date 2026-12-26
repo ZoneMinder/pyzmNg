@@ -176,6 +176,26 @@ class TestVerificationStore:
         assert store.get("a.jpg") is iv
         assert store.get("nonexistent.jpg") is None
 
+    def test_is_reviewed(self, tmp_path: Path):
+        """An image counts as reviewed once it is marked so or a detection
+        is no longer pending.  Refs #116"""
+        store = VerificationStore(tmp_path)
+        ann = Annotation(0, .5, .5, .3, .3)
+        store.set(ImageVerification("new.jpg"))
+        store.set(ImageVerification("pending.jpg", detections=[
+            VerifiedDetection("d0", ann, DetectionStatus.PENDING, original_label="dog"),
+        ]))
+        store.set(ImageVerification("approved.jpg", detections=[
+            VerifiedDetection("d0", ann, DetectionStatus.APPROVED, original_label="dog"),
+        ]))
+        store.set(ImageVerification("marked.jpg", fully_reviewed=True))
+
+        assert not store.is_reviewed("new.jpg")
+        assert not store.is_reviewed("pending.jpg")
+        assert store.is_reviewed("approved.jpg")
+        assert store.is_reviewed("marked.jpg")
+        assert not store.is_reviewed("unknown.jpg")
+
     def test_save_and_reload(self, tmp_path: Path):
         store = VerificationStore(tmp_path)
         det = VerifiedDetection(

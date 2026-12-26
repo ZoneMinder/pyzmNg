@@ -243,6 +243,7 @@ def run_correct_pipeline(
         processor=processor,
         min_confidence=min_confidence,
         progress_callback=_print_detect_progress,
+        skip_reviewed=False,
     )
     print(f"  {img_count} images, {det_count} detections")
 

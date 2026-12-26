@@ -203,9 +203,13 @@ class YOLODataset:
     def add_image(
         self,
         image_path: Path,
-        annotations: list[Annotation],
+        annotations: list[Annotation] | None,
     ) -> Path:
         """Copy *image_path* into the staging area and write its label file.
+
+        With *annotations* set to ``None`` the label of an image that is
+        already staged is left as it is, so re-importing a reviewed image
+        keeps its boxes; a newly staged image gets an empty label.
 
         Returns the destination image path.
         """
@@ -228,11 +232,12 @@ class YOLODataset:
             shutil.copy2(image_path, dest)
 
         label_path = self._labels_dir / f"{dest.stem}.txt"
-        label_path.write_text(
-            "\n".join(a.to_yolo_line() for a in annotations) + "\n"
-            if annotations
-            else ""
-        )
+        if annotations is not None or not label_path.exists():
+            label_path.write_text(
+                "\n".join(a.to_yolo_line() for a in annotations) + "\n"
+                if annotations
+                else ""
+            )
         self._staged_cache = None  # invalidate cache
         return dest
 

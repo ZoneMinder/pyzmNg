@@ -169,6 +169,23 @@ class TestYOLODataset:
         assert dataset.add_image(third, []).stem.endswith("_2")
         assert len(dataset.staged_images()) == 3
 
+    def test_add_image_none_keeps_an_existing_label(self, dataset: YOLODataset, sample_images: list[Path]):
+        """UI imports pass ``None``: importing a staged image again must not
+        erase the boxes the user drew on it.  Refs #116"""
+        box = Annotation(class_id=1, cx=0.5, cy=0.5, w=0.2, h=0.2)
+        first = dataset.add_image(sample_images[0], [box])
+        again_dir = sample_images[0].parent.parent / "again_none"
+        again_dir.mkdir()
+        again = again_dir / sample_images[0].name
+        again.write_bytes(sample_images[0].read_bytes())
+
+        assert dataset.add_image(again, None) == first
+        assert dataset.annotations_for(first.name) == [box]
+
+        # A newly staged image still gets an (empty) label file
+        new = dataset.add_image(sample_images[1], None)
+        assert (dataset._labels_dir / f"{new.stem}.txt").read_text() == ""
+
     def test_add_image_no_annotations(self, dataset: YOLODataset, sample_images: list[Path]):
         dest = dataset.add_image(sample_images[0], [])
         label = dataset._labels_dir / f"{dest.stem}.txt"

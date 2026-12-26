@@ -82,7 +82,10 @@ def _upload_panel(
     for i, f in enumerate(uploaded):
         tmp = Path(tempfile.mkdtemp()) / f.name
         tmp.write_bytes(f.read())
-        destinations.append(ds.add_image(tmp, []))
+        dest = ds.add_image(tmp, None)
+        # Uploading a reviewed image again must not reset its review
+        if not store.is_reviewed(dest.name):
+            destinations.append(dest)
         import_bar.progress((i + 1) / len(uploaded), text=f"Importing {i + 1}/{len(uploaded)}")
     import_bar.empty()
 

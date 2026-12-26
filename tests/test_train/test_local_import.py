@@ -683,6 +683,32 @@ class TestImportRawImagesDirect:
             assert iv.fully_reviewed is False
             assert len(iv.detections) == 0
 
+    def test_reimport_keeps_reviewed_image(self, tmp_path, workspace):
+        """Importing the same folder again must not erase the review of an
+        image: its boxes and state stay, and no ``_1`` copy is staged.
+        Unreviewed images are imported as before.  Refs #116"""
+        from pyzm.train.verification import ImageVerification, VerifiedDetection
+        ds, store = workspace
+        folder = _make_raw_images_folder(tmp_path, count=2)
+        import_raw_images(ds, store, folder)
+
+        reviewed = ds.staged_images()[0].name
+        box = Annotation(class_id=0, cx=0.5, cy=0.5, w=0.2, h=0.3)
+        ds.update_annotations(reviewed, [box])
+        store.set(ImageVerification(
+            image_name=reviewed, fully_reviewed=True,
+            detections=[VerifiedDetection("d0", box, DetectionStatus.APPROVED,
+                                          original_label="person")],
+        ))
+
+        img_count = import_raw_images(ds, store, folder)
+
+        assert img_count == 1  # only the unreviewed image
+        assert len(ds.staged_images()) == 2
+        assert store.get(reviewed).fully_reviewed is True
+        assert store.get(reviewed).detections[0].status == DetectionStatus.APPROVED
+        assert ds.annotations_for(reviewed) == [box]
+
     def test_import_empty_folder(self, tmp_path, workspace):
         ds, store = workspace
         folder = tmp_path / "empty"
@@ -1089,6 +1115,39 @@ class TestImportCorrectModel:
             import_correct_model(ds, store, folder, base_model="yolo11s")
 
         assert ds.get_setting("data_source") == "correct_model"
+
+    def test_skips_reviewed_images_by_default(self, tmp_path, workspace):
+        """A reviewed image is kept as it is, not detected and reset to
+        pending again; with skip_reviewed=False every image is detected,
+        as run_correct_pipeline needs.  Refs #116"""
+        from pyzm.train.verification import ImageVerification, VerifiedDetection
+        ds, store = workspace
+        folder = _make_raw_images_folder(tmp_path, count=3)
+        with patch("pyzm.train.local_import.auto_detect_image", return_value=[]):
+            import_correct_model(ds, store, folder, base_model="yolo11s")
+
+        reviewed = ds.staged_images()[0].name
+        box = Annotation(class_id=0, cx=0.5, cy=0.5, w=0.2, h=0.3)
+        store.set(ImageVerification(
+            image_name=reviewed, fully_reviewed=True,
+            detections=[VerifiedDetection("d0", box, DetectionStatus.APPROVED,
+                                          original_label="car")],
+        ))
+
+        with patch("pyzm.train.local_import.auto_detect_image", return_value=[]) as detect:
+            img_count, _ = import_correct_model(ds, store, folder, base_model="yolo11s")
+        assert img_count == 2
+        assert detect.call_count == 2
+        assert store.get(reviewed).fully_reviewed is True
+        assert len(ds.staged_images()) == 3
+
+        with patch("pyzm.train.local_import.auto_detect_image", return_value=[]) as detect:
+            img_count, _ = import_correct_model(
+                ds, store, folder, base_model="yolo11s", skip_reviewed=False,
+            )
+        assert img_count == 3
+        assert detect.call_count == 3
+        assert store.get(reviewed).fully_reviewed is False
 
     def test_progress_callback(self, tmp_path, workspace):
         """progress_callback is invoked for each image with 4 args."""
